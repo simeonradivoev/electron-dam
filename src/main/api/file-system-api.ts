@@ -876,22 +876,19 @@ export default function InitializeFileSystemApi(
 
   const fileIndexers: FileIndexingHandler[] = [];
   const fileIndexersPre: FileIndexingHandler[] = [];
+  const fileIndexersPost: (() => Promise<void>)[] = [];
 
   // File index registry
   const fileIndexRegistry: FileLoaderRegistry = {
     register: (handler) => fileIndexers.push(handler),
     registerPre: (handler) => fileIndexersPre.push(handler),
-    index: async (abort, progress) => {
-      const preHandlers = (
-        await Promise.all(
-          fileIndexersPre.map((l) =>
-            l({
-              projectDir,
-              abort,
-            }),
-          ),
-        )
-      ).filter((h) => !!h);
+    registerPost: (handler) => fileIndexersPost.push(handler),
+    index: async (abort, progress, force) => {
+      const params: FileIndexerParams = { projectDir, abort, progress, force };
+      progress(0, 'Checking for changes');
+      const preHandlers = (await Promise.all(fileIndexersPre.map((l) => l(params)))).filter(
+        (h) => !!h,
+      );
 
       let assetCount = 0;
       // Calculate assets counts. We need to know them in advance to show progress bar.
@@ -906,16 +903,19 @@ export default function InitializeFileSystemApi(
         true,
       );
 
-      const handlers = (
-        await Promise.all(
-          fileIndexers.map((l) =>
-            l({
-              projectDir,
-              abort,
-            }),
-          ),
-        )
-      ).filter((h) => !!h);
+      // What was found so far is incomplete
+      if (abort.aborted) {
+        return;
+      }
+
+      const handlers = (await Promise.all(fileIndexers.map((l) => l(params)))).filter((h) => !!h);
+      // Everything was loaded from caches
+      if (abort.aborted || handlers.length === 0) {
+        return;
+      }
+
+      const indexingDetail = `Indexing ${assetCount.toLocaleString()} assets`;
+      progress(0, indexingDetail);
       let progressValue = 0;
       // Go over all assets
       await forAllAssetsInProject(
@@ -926,12 +926,16 @@ export default function InitializeFileSystemApi(
             return;
           }
           progressValue += 1 / assetCount;
-          progress?.(progressValue);
+          progress(progressValue, indexingDetail);
         },
         false,
         abort,
         true,
       );
+
+      if (!abort.aborted) {
+        await foreachAsync(fileIndexersPost, (handler) => handler());
+      }
     },
   };
 

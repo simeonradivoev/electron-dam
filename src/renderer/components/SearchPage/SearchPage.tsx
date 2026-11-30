@@ -24,7 +24,7 @@ import Split from 'react-split';
 import { useTasks } from 'renderer/contexts/TasksContext';
 import { FileTypeIcons, QueryKeys, toggleElementMutable } from 'renderer/scripts/utils';
 import scrollIntoView from 'scroll-into-view-if-needed';
-import { FileType, similarSoundsPrefix } from 'shared/constants';
+import { FileType, searchIndexTask, similarSoundsPrefix } from 'shared/constants';
 import { useLocalStorage, useSessionStorage } from 'usehooks-ts';
 import '../../App.scss';
 import { useApp } from '../../contexts/AppContext';
@@ -186,10 +186,10 @@ function SearchPage() {
     }
   };
 
-  const indexingFiles = tasks.some(
-    (t) =>
-      (t.status === 'RUNNING' || t.status === 'PENDING') && t.label.startsWith('Indexing Assets'),
+  const indexTask = tasks.find(
+    (t) => (t.status === 'RUNNING' || t.status === 'PENDING') && t.label === searchIndexTask,
   );
+  const indexingFiles = !!indexTask;
   const searchQuery = useQuery({
     queryKey: [SEARCH_QUERY_KEY, projectDirectory, search, typeFilter, page, bySound],
     queryFn: () => fetchSearchResults(search ?? '', typeFilter, page, bySound),
@@ -289,7 +289,10 @@ function SearchPage() {
   if (indexingFiles || isPendingTasks) {
     searchSection = (
       <div className="search-empty">
-        <NonIdealState icon={<Spinner />} title="Indexing Files..." />
+        <NonIdealState
+          icon={<Spinner value={indexTask?.progress || undefined} />}
+          title={`${indexTask?.detail ?? searchIndexTask}...`}
+        />
       </div>
     );
   } else if (searchQuery.isLoading) {

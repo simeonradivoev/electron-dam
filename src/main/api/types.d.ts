@@ -248,7 +248,10 @@ declare global {
   interface FileLoaderRegistry {
     registerPre: (...indexers: FileIndexingHandler[]) => void;
     register: (...indexers: FileIndexingHandler[]) => void;
-    index: (abort: AbortSignal, progress: ProgressReporter) => Promise<void>;
+    /** Called once all files went through the indexers, not if that fails or gets cancelled */
+    registerPost: (...handlers: (() => Promise<void>)[]) => void;
+    /** @param force don't use cached indexes */
+    index: (abort: AbortSignal, progress: ProgressReporter, force: boolean) => Promise<void>;
   }
 
   type FileIndexingHandler = (
@@ -258,6 +261,8 @@ declare global {
   export interface FileIndexerParams {
     projectDir: string;
     abort: AbortSignal;
+    progress: ProgressReporter;
+    force: boolean;
   }
 
   export interface VersionCheck {

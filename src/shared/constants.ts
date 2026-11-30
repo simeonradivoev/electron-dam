@@ -228,6 +228,9 @@ export enum TaskUpdateType {
 /** Searches that start with it look for what sounds like the file that follows */
 export const similarSoundsPrefix = 'similar:';
 
+/** Label of the task that loads or builds the search index, its detail says which */
+export const searchIndexTask = 'Preparing Search';
+
 export enum AutoTagType {
   Transformers = 'transformers',
   Ollama = 'ollama',

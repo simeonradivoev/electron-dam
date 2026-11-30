@@ -31,6 +31,8 @@ import {
   initialize as initializeOrama,
   remove,
   index,
+  clearDatabase,
+  hasIndex,
   loadIndex,
   persistIndex,
 } from './Orama';
@@ -189,21 +191,28 @@ export function InitializeSearchApi(
     });
   }
 
-  const cacheHash = new FileHasher();
+  /** Identifies what the index is built from. Taken before building, so later changes invalidate it */
+  let cacheHash = new FileHasher();
 
-  async function registerFileIndexHashing(): ReturnType<FileIndexingHandler> {
-    const projectDir = getProjectDir(store);
-    if (!projectDir) return;
+  async function registerFileIndexHashing({
+    projectDir,
+  }: FileIndexerParams): ReturnType<FileIndexingHandler> {
+    const hasher = new FileHasher();
+    cacheHash = hasher;
     const virtualBundles = db.getCollection<VirtualBundle>('bundles');
     virtualBundles.find().forEach((b) => {
-      cacheHash.addHash(0, b.meta.revision ?? 0, b.meta.updated ?? 0);
+      hasher.add(b.id, b.meta.revision ?? 0, b.meta.updated ?? 0);
     });
     return async (node) => {
-      // eslint-disable-next-line no-bitwise
+      // Not indexed
+      if (node.isArchived) {
+        return;
+      }
+      // Most assets have no metadata, so it alone doesn't show which were added or removed
+      hasher.add(node.path);
       try {
-        const meta = await getMetaId(new FilePath(projectDir, node.path));
-        const metaStats = await pathStat(meta);
-        cacheHash.addHash(metaStats.size, metaStats.blocks, metaStats.mtimeMs);
+        const metaStats = await pathStat(await getMetaId(new FilePath(projectDir, node.path)));
+        hasher.add(node.path, metaStats.size, metaStats.mtimeMs);
       } catch {
         // empty
       }
@@ -211,21 +220,31 @@ export function InitializeSearchApi(
   }
 
   async function registerVectorIndexing({
+    projectDir,
     abort,
+    progress,
+    force,
   }: FileIndexerParams): ReturnType<FileIndexingHandler> {
-    try {
-      log.log('Trying to load Orama Index from dish for hash ', cacheHash);
-      if (await loadIndex(store, cacheHash.hash)) {
-        log.log('Orama Index loaded from disk ');
-        return undefined;
+    if (!force) {
+      try {
+        if (hasIndex(projectDir, cacheHash.hash)) {
+          progress(0, 'Loading saved index');
+          await loadIndex(projectDir, cacheHash.hash, abort);
+          log.log('Search index loaded from disk');
+          return undefined;
+        }
+        log.log(`No saved search index for ${cacheHash.hash}, building it`);
+      } catch (error) {
+        log.error('Could not load the saved search index, building it', error);
       }
-    } catch (error) {
-      log.error('Error while trying to loaded Orama index from disk ', error);
     }
 
-    log.error('Could not find orama index on disk for  ', cacheHash.hash);
+    if (abort.aborted) {
+      return undefined;
+    }
+    // Could hold removed files, or those of another project
+    await clearDatabase();
     const virtualBundles = db.getCollection<VirtualBundle>('bundles');
-    const projectDir = getProjectDir(store) ?? '';
     // eslint-disable-next-line no-restricted-syntax
     for await (const bundle of await getVirtualBundles(virtualBundles)) {
       await updateFileFromPath(projectDir, bundle.id, bundle);
@@ -252,6 +271,8 @@ export function InitializeSearchApi(
   // Index files for searching
   registry.registerPre(registerFileIndexHashing);
   registry.register(registerVectorIndexing);
+  const indexedProject = getProjectDir(store) ?? '';
+  registry.registerPost(() => persistIndex(indexedProject, cacheHash.hash));
 
   // Orama IPC Handlers
   api.generateEmbeddings = (asset) =>
@@ -315,35 +336,5 @@ export function InitializeSearchApi(
       count,
       pageSize: getSetting(store, 'searchResultsPerPage'),
     };
-  };
-
-  return {
-    cleanup: async () => {
-      const savingCacheHash = new FileHasher();
-      const projectDir = getProjectDir(store);
-      if (!projectDir) return;
-      const virtualBundles = db.getCollection<VirtualBundle>('bundles');
-      virtualBundles.find().forEach((b) => {
-        savingCacheHash.addHash(0, b.meta.revision ?? 0, b.meta.updated ?? 0);
-      });
-      await forAllAssetsInProject(
-        store,
-        async (node) => {
-          try {
-            const meta = await getMetaId(new FilePath(projectDir, node.path));
-            const metaStat = await pathStat(meta);
-            savingCacheHash.addHash(metaStat.size, metaStat.blocks, metaStat.mtimeMs);
-          } catch {
-            // empty
-          }
-        },
-        true,
-        undefined,
-        true,
-      );
-      if (await persistIndex(store, savingCacheHash.hash)) {
-        log.log('Saved Orama to hash ', savingCacheHash);
-      }
-    },
   };
 }

@@ -7,7 +7,12 @@ import Loki from 'lokijs';
 import { addTask } from 'main/managers/task-manager';
 import { bundleFormat } from 'main/storage/formats';
 import { migrateProject } from 'main/storage/project-migrations';
-import { MainIpcCallbacks, MainIpcGetter, StoreSchema } from '../../shared/constants';
+import {
+  MainIpcCallbacks,
+  MainIpcGetter,
+  searchIndexTask,
+  StoreSchema,
+} from '../../shared/constants';
 import migrations from '../migrations/migrations';
 import { appVersion, getProjectDir, registerMainHandlers, unregisterMainHandlers } from '../util';
 import InitializeAccounts from './accounts';
@@ -80,19 +85,29 @@ function LoadDatabaseExact(
       const mcp = openMcpProject(directory);
       let startSounds: (() => Promise<void>) | undefined;
       let fileSystemApi: ReturnType<typeof InitializeFileSystemApi>;
-      const reIndexTask = () =>
-        addTask(
-          'Indexing Assets',
+      // Only one at a time, as they all fill the same index
+      let indexTask: Promise<void> | undefined;
+      const reIndexTask = (force: boolean) => {
+        indexTask ??= addTask(
+          searchIndexTask,
           async (manualAbort, progress) => {
             mcp.project.indexing = true;
             try {
-              await fileSystemApi.fileIndexRegistry.index(databaseAbortController.signal, progress);
+              await fileSystemApi.fileIndexRegistry.index(
+                databaseAbortController.signal,
+                progress,
+                force,
+              );
             } finally {
               mcp.project.indexing = false;
             }
           },
           { blocking: false, icon: 'search-text', signal: databaseAbortController.signal },
-        );
+        ).finally(() => {
+          indexTask = undefined;
+        });
+        return indexTask;
+      };
 
       await addTask(
         'Initializing',
@@ -102,23 +117,17 @@ function LoadDatabaseExact(
           InitializeFileInfoApi(api, store, database);
           const importers = InitializeAccounts(store, database, api);
           InitializeBundlesApi(importers, api, store, database);
-          const searchApi = InitializeSearchApi(
-            api,
-            store,
-            database,
-            fileSystemApi.fileIndexRegistry,
-          );
+          InitializeSearchApi(api, store, database, fileSystemApi.fileIndexRegistry);
 
           const soundApi = InitializeSoundApi(api, store, directory);
           startSounds = soundApi.startAutomatically;
           InitializeDatabaseCallbacks(store, database);
-          api.reIndexFiles = reIndexTask;
+          api.reIndexFiles = () => reIndexTask(true);
           registerMainHandlers(api);
 
           database.on('close', () => {
             mcp.close();
             fileSystemApi.cleanup();
-            searchApi.cleanup();
             soundApi.cleanup();
             unregisterMainHandlers(api);
             databaseAbortController.abort('Database Closed');
@@ -128,7 +137,7 @@ function LoadDatabaseExact(
       );
 
       // Sounds are looked up in the search index
-      reIndexTask()
+      reIndexTask(false)
         .then(() => startSounds?.())
         .catch((e) => log.error(e));
       resolve(database);

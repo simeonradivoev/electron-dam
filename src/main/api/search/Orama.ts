@@ -1,5 +1,5 @@
 import fs, { createReadStream, createWriteStream, existsSync } from 'fs';
-import { readdir, readFile, rm, writeFile } from 'fs/promises';
+import { readdir, rename, rm } from 'fs/promises';
 import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -23,7 +23,7 @@ import { persist, restore, restoreFromFile } from '@orama/plugin-data-persistenc
 import { pluginQPS } from '@orama/plugin-qps';
 import log from 'electron-log/main';
 import ElectronStore from 'electron-store';
-import { FileHasher, FilePath, getProjectDir, mkdirs } from 'main/util';
+import { FilePath, mkdirs } from 'main/util';
 import { number } from 'zod/v3';
 import { FileType, StoreSchema } from '../../../shared/constants';
 import { forAllAssetsInProject } from '../file-system-api';
@@ -55,12 +55,8 @@ const indexName = 'orama-index';
 /** Bump when the schema or indexed contents change so that cached indexes get rebuilt */
 const indexVersion = 2;
 
-function getIndexPath(store: ElectronStore<StoreSchema>, hash: number) {
-  return path.join(
-    getProjectDir(store) ?? '',
-    '.cache',
-    `searchIndex-v${indexVersion}-${hash}.json`,
-  );
+function getIndexPath(projectDir: string, hash: string) {
+  return path.join(projectDir, '.cache', `searchIndex-v${indexVersion}-${hash}.json`);
 }
 
 export async function initialize() {
@@ -71,12 +67,17 @@ function isEmpty(): boolean {
   return db ? count(db) <= 0 : true;
 }
 
-async function clearOldIndexes(store: ElectronStore<StoreSchema>) {
-  const cacheFolder = path.join(getProjectDir(store) ?? '', '.cache');
+async function clearOldIndexes(current: string) {
+  const cacheFolder = path.dirname(current);
   const files = await readdir(cacheFolder, { withFileTypes: true });
   await Promise.all(
     files
-      .filter((file) => file.isFile() && file.name.startsWith('searchIndex'))
+      .filter(
+        (file) =>
+          file.isFile() &&
+          file.name.startsWith('searchIndex') &&
+          file.name !== path.basename(current),
+      )
       .map(async (file) => {
         await rm(path.join(cacheFolder, file.name));
         log.log('Removed Old Search Index ', file.name);
@@ -84,47 +85,48 @@ async function clearOldIndexes(store: ElectronStore<StoreSchema>) {
   );
 }
 
-export async function loadIndex(store: ElectronStore<StoreSchema>, hash: number) {
-  const cacheFilePath = getIndexPath(store, hash);
-  if (existsSync(cacheFilePath)) {
-    let jsonString = '';
-    const readStream = createReadStream(cacheFilePath);
-    const gzip = readStream.pipe(zlib.createGunzip());
-    // pipeline with async iteration
-    for await (const chunk of gzip) {
-      jsonString += chunk.toString('utf-8');
-    }
-    load(db, JSON.parse(jsonString));
-    return true;
-  }
-
-  return false;
+export function hasIndex(projectDir: string, hash: string) {
+  return existsSync(getIndexPath(projectDir, hash));
 }
 
-export async function persistIndex(store: ElectronStore<StoreSchema>, hash: number) {
-  const cacheFilePath = getIndexPath(store, hash);
-
-  if (existsSync(cacheFilePath)) {
-    return false;
+export async function loadIndex(projectDir: string, hash: string, abort: AbortSignal) {
+  const gunzip = zlib.createGunzip();
+  // Decodes characters that are split between chunks
+  gunzip.setEncoding('utf-8');
+  const chunks: string[] = [];
+  await pipeline(createReadStream(getIndexPath(projectDir, hash)), gunzip, async (source) => {
+    // eslint-disable-next-line no-restricted-syntax
+    for await (const chunk of source) {
+      chunks.push(chunk as string);
+    }
+  });
+  const data = JSON.parse(chunks.join(''));
+  // The index is shared, and another project could be open by now
+  if (!abort.aborted) {
+    load(db, data);
   }
+}
 
-  mkdirs(FilePath.fromStore(store, '.cache'));
-  await clearOldIndexes(store);
+/** Failing to save isn't an error, the index is built again the next time */
+export async function persistIndex(projectDir: string, hash: string) {
+  const cacheFilePath = getIndexPath(projectDir, hash);
+  // Renamed once complete, as the app could be closed while writing
+  const temporaryPath = `${cacheFilePath}.tmp`;
 
   try {
-    const data = save(db);
-    const jsonString = JSON.stringify(data);
-    const readable = Readable.from([jsonString]);
-    const gzipStream = zlib.createGzip();
-    const writeStream = createWriteStream(cacheFilePath);
-    await pipeline(readable, gzipStream, writeStream);
-    log.log('Orama index saved to disk');
-    return true;
+    const jsonString = JSON.stringify(save(db));
+    mkdirs(new FilePath(projectDir, '.cache'));
+    await pipeline(
+      Readable.from([jsonString]),
+      zlib.createGzip(),
+      createWriteStream(temporaryPath),
+    );
+    await rename(temporaryPath, cacheFilePath);
+    log.log('Search index saved to disk');
+    await clearOldIndexes(cacheFilePath);
   } catch (error) {
-    log.error('Could not save orama index to disk');
-    log.error(error);
+    log.error('Could not save the search index to disk', error);
   }
-  return false;
 }
 
 export async function clearDatabase() {

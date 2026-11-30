@@ -1,4 +1,5 @@
 /* eslint-disable max-classes-per-file */
+import { createHash } from 'crypto';
 /* eslint import/prefer-default-export: off */
 import { promises } from 'dns';
 import EventEmitter from 'events';
@@ -252,21 +253,20 @@ export class FilePath {
   }
 }
 
+/** Hash of a set of entries, regardless of the order they are added in */
 export class FileHasher {
-  private size: number = 0;
+  private high: number = 0;
 
-  private earliestChange: number = Number.MIN_SAFE_INTEGER;
+  private low: number = 0;
 
-  private ino: number = 0;
-
-  public addHash(size: number, id: number, mtimeMs: number) {
-    this.ino += id;
-    this.size += size;
-    this.earliestChange = Math.max(this.earliestChange, mtimeMs);
+  public add(...parts: (string | number)[]) {
+    const digest = createHash('md5').update(parts.join('|')).digest();
+    this.high = (this.high + digest.readUInt32BE(0)) % 2 ** 32;
+    this.low = (this.low + digest.readUInt32BE(4)) % 2 ** 32;
   }
 
   public get hash() {
-    return this.size ^ this.earliestChange ^ this.ino;
+    return [this.high, this.low].map((n) => n.toString(16).padStart(8, '0')).join('');
   }
 }
 

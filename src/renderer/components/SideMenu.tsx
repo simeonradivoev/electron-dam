@@ -149,6 +149,7 @@ function SideMenu() {
               content={
                 <>
                   {i.label}
+                  {i.detail && <div>{i.detail}</div>}
                   <ProgressBar value={i.progress} />
                 </>
               }
