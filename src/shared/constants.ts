@@ -152,7 +152,7 @@ export const channelsSchema = {
     moveBundle: {} as ChannelGetter<boolean, [oldPath: string, newPath: string]>,
     search: {} as ChannelGetter<
       { nodes: SearchEntryResult[]; count: number; pageSize: number },
-      [query: string, typesFilter: FileType[], page: number]
+      [query: string, typesFilter: FileType[], page: number, bySound?: boolean]
     >,
     getTasks: {} as ChannelGetter<TaskMetadata[]>,
     reIndexFiles: {} as ChannelGetter<void>,
@@ -224,6 +224,9 @@ export enum TaskUpdateType {
   Ended = 'ended',
   Added = 'added',
 }
+
+/** Searches that start with it look for what sounds like the file that follows */
+export const similarSoundsPrefix = 'similar:';
 
 export enum AutoTagType {
   Transformers = 'transformers',

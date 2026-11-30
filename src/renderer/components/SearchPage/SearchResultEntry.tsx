@@ -153,6 +153,11 @@ const SearchResultEntry = memo(
                 intent="primary"
                 icon={typeIcon}
               />
+              {node.nodeData.soundSimilarity !== undefined && (
+                <Tag minimal icon="volume-up" title="How similar the sound itself is">
+                  {node.nodeData.soundSimilarity.toLocaleString(undefined, { style: 'percent' })}
+                </Tag>
+              )}
               {highlightedTags?.map((t) => (
                 <Tag intent={t.intent} minimal={t.minimal} key={t.index}>
                   {t.tag}

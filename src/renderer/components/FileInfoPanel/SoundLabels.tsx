@@ -2,7 +2,7 @@ import { Tag, Tooltip } from '@blueprintjs/core';
 import { useQuery } from '@tanstack/react-query';
 import { QueryKeys } from 'renderer/scripts/utils';
 
-const MAX_RETRIES = 15;
+const MAX_RETRIES = 90;
 
 /** What sound search hears in a sound, if it was processed already */
 export default function SoundLabels({ path }: { path: string }) {
@@ -10,7 +10,7 @@ export default function SoundLabels({ path }: { path: string }) {
     queryKey: [QueryKeys.indexedSounds, 'labels', path],
     queryFn: () => window.api.getIndexedSound(path),
     staleTime: 0,
-    // The labels take a few seconds to be ready the first time
+    // The labels take about half a minute to be ready the first time
     refetchInterval: ({ state }) =>
       state.data && !state.data.failed && !state.data.labels && state.dataUpdateCount < MAX_RETRIES
         ? 1000

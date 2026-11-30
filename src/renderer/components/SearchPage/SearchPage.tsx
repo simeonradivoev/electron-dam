@@ -22,9 +22,9 @@ import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react'
 import { useMatch, useNavigate } from 'react-router-dom';
 import Split from 'react-split';
 import { useTasks } from 'renderer/contexts/TasksContext';
-import { FileTypeIcons, toggleElementMutable } from 'renderer/scripts/utils';
+import { FileTypeIcons, QueryKeys, toggleElementMutable } from 'renderer/scripts/utils';
 import scrollIntoView from 'scroll-into-view-if-needed';
-import { FileType } from 'shared/constants';
+import { FileType, similarSoundsPrefix } from 'shared/constants';
 import { useLocalStorage, useSessionStorage } from 'usehooks-ts';
 import '../../App.scss';
 import { useApp } from '../../contexts/AppContext';
@@ -32,6 +32,9 @@ import FileInfoPanel from '../FileInfoPanel/FileInfoPanel';
 import SearchResultEntry from './SearchResultEntry';
 
 const SEARCH_QUERY_KEY = 'search-page-query';
+
+const getSearchPath = (query: string | undefined, page: number) =>
+  `/search/${encodeURIComponent(query ?? '')}/${page}`;
 
 type PaginationItem = number | 'ellipsis';
 
@@ -71,6 +74,7 @@ async function fetchSearchResults(
   query: string,
   typeFilter: FileType[],
   page: number,
+  bySound: boolean,
 ): Promise<{
   nodes: TreeNodeInfo<SearchEntryResult>[];
   count: number | undefined;
@@ -81,7 +85,7 @@ async function fetchSearchResults(
   }
 
   try {
-    const searchResults = await window.api.search(query, typeFilter, page);
+    const searchResults = await window.api.search(query, typeFilter, page, bySound);
     if (searchResults) {
       // Convert FileTreeNode results to TreeNodeInfo format for BundleFileEntry
       const treeNodes: TreeNodeInfo<SearchEntryResult>[] = searchResults.nodes
@@ -114,6 +118,7 @@ function SearchPage() {
   const page = searchMatch?.params.page ? Number.parseInt(searchMatch.params.page, 10) : 0;
   const [query, setQuery] = useLocalStorage<string | undefined>(SEARCH_QUERY_KEY, () => search);
   const [typeFilter, setTypeFilter] = useLocalStorage<FileType[]>('searchTypeFilter', []);
+  const [searchesBySound, setSearchesBySound] = useLocalStorage('searchBySound', false);
   const selectedRef = useRef<HTMLLIElement | null>(null);
   const navigate = useNavigate();
   const [selected, setSelected] = useSessionStorage<string[]>('selected', []);
@@ -124,7 +129,7 @@ function SearchPage() {
   const toggleType = useCallback(
     (type: FileType) => {
       setTypeFilter(toggleElementMutable(typeFilter, type));
-      navigate({ pathname: `/search/${search}/${0}` });
+      navigate({ pathname: getSearchPath(search, 0) });
     },
     [navigate, search, setTypeFilter, typeFilter],
   );
@@ -133,7 +138,7 @@ function SearchPage() {
     async (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Enter') {
         const { value } = e.target as never;
-        navigate({ pathname: `/search/${value}/0` });
+        navigate({ pathname: getSearchPath(value, 0) });
       }
     },
     [navigate],
@@ -141,7 +146,7 @@ function SearchPage() {
 
   const handleSetPage = useCallback(
     (p: number) => {
-      navigate({ pathname: `/search/${searchMatch?.params.query}/${p}` });
+      navigate({ pathname: getSearchPath(searchMatch?.params.query, p) });
     },
     [navigate, searchMatch?.params.query],
   );
@@ -160,14 +165,34 @@ function SearchPage() {
     }
   }, [database, selectedRef]);
 
+  const { data: soundSearch } = useQuery({
+    queryKey: [QueryKeys.soundSearch],
+    queryFn: () => window.api.getSoundSearchStatus(),
+  });
+  const hasSounds = !!soundSearch && soundSearch.indexed > 0;
+  const bySound = hasSounds && searchesBySound;
+
+  // It can be changed from other places, like when looking for similar sounds
+  useEffect(() => {
+    if (search) {
+      setQuery(search);
+    }
+  }, [search, setQuery]);
+
+  const toggleBySound = () => {
+    setSearchesBySound(!searchesBySound);
+    if (search) {
+      navigate({ pathname: getSearchPath(search, 0) });
+    }
+  };
+
   const indexingFiles = tasks.some(
     (t) =>
       (t.status === 'RUNNING' || t.status === 'PENDING') && t.label.startsWith('Indexing Assets'),
   );
   const searchQuery = useQuery({
-    queryKey: [SEARCH_QUERY_KEY, projectDirectory, search, typeFilter, page],
-    queryFn: ({ queryKey }) =>
-      fetchSearchResults(queryKey[2] as string, queryKey[3] as FileType[], queryKey[4] as number),
+    queryKey: [SEARCH_QUERY_KEY, projectDirectory, search, typeFilter, page, bySound],
+    queryFn: () => fetchSearchResults(search ?? '', typeFilter, page, bySound),
     enabled: !indexingFiles && !isPendingTasks,
   });
 
@@ -189,6 +214,15 @@ function SearchPage() {
             viewInExplorer(node.nodeData?.path ?? '');
           }}
         />
+        {hasSounds && node.nodeData?.fileType === FileType.Audio && (
+          <MenuItem
+            icon="volume-up"
+            text="Find Similar Sounds"
+            onClick={() =>
+              navigate({ pathname: getSearchPath(similarSoundsPrefix + node.nodeData!.path, 0) })
+            }
+          />
+        )}
         {node.nodeData && node.nodeData?.fileType === FileType.Bundle && (
           <MenuItem
             icon="projects"
@@ -384,6 +418,17 @@ function SearchPage() {
               </ButtonGroup>
             ))}
             <NavbarGroup>
+              {hasSounds && (
+                <Button
+                  active={bySound}
+                  variant="minimal"
+                  icon="volume-up"
+                  title="Only look for audio by what it sounds like, ignoring names and tags"
+                  onClick={toggleBySound}
+                >
+                  By Sound
+                </Button>
+              )}
               <Button
                 active={showFileView}
                 variant="minimal"

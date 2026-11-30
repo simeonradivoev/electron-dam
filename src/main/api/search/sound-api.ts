@@ -29,6 +29,7 @@ import {
   SoundWorkerStopped,
   stopSoundWorker,
 } from './sound-model';
+import { SoundContext } from './sound-tags';
 
 const SAVE_INTERVAL = 250;
 const MAX_CRASHES_IN_A_ROW = 3;
@@ -41,6 +42,8 @@ interface SoundProject {
   embedText: (query: string) => Promise<Float32Array>;
   embedFile: (path: string) => Promise<Float32Array>;
   projectDir: string;
+  labels: SoundLabels;
+  loaded: Promise<void>;
 }
 
 let current: SoundProject | undefined;
@@ -147,6 +150,27 @@ export async function findSimilarSounds(entry: SearchEntrySchema, limit: number)
     .slice(0, limit);
 }
 
+/** Undefined if the model isn't downloaded. Throws if the file can't be read. */
+export async function tagSound(file: FilePath, context: SoundContext) {
+  const project = current;
+  if (project?.projectDir !== file.projectDir || !(await isSoundModelReady())) {
+    return undefined;
+  }
+  await project.loaded;
+  const tag = async () => {
+    const key = getAlternatesKey({ path: file.path, fileType: FileType.Audio });
+    const vector = project.index.getVector(key) ?? (await project.embedFile(file.absolute));
+    return project.labels.getTags(vector, context);
+  };
+  return tag().catch((error) => {
+    // It also stops when the user pauses indexing, which has nothing to do with this
+    if (error instanceof SoundWorkerStopped) {
+      return tag();
+    }
+    throw error;
+  });
+}
+
 /** One file for every sound, no matter how many formats it comes in */
 function getSounds() {
   const sounds = new Map<string, string>();
@@ -171,15 +195,17 @@ export function InitializeSoundApi(
   const index = new SoundIndex(projectDir, soundModel.name, soundModel.dimensions);
   const loaded = index.load();
   const getDevice = () => getSetting(store, 'embeddingDevice');
+  const embedText = (query: string) => embedSoundText(getDevice(), query);
+  const labels = new SoundLabels(embedText, index);
   const project: SoundProject = {
     index,
     projectDir,
-    embedText: (query) => embedSoundText(getDevice(), query),
+    labels,
+    loaded,
+    embedText,
     embedFile: (path) => embedSoundFile(getDevice(), path),
   };
   current = project;
-
-  const labels = new SoundLabels(project.embedText);
 
   let abort: AbortController | undefined;
   let runSignal: AbortSignal | undefined;
@@ -410,7 +436,7 @@ export function InitializeSoundApi(
 
   const describeSound = (entry: StoredSound): IndexedSound => ({
     path: entry.path,
-    labels: entry.vector && labels.get(entry.vector),
+    labels: entry.vector && labels.getHeard(entry.vector),
     failed: entry.failed,
     error: entry.error,
   });

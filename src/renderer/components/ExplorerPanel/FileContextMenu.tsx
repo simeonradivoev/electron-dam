@@ -5,7 +5,7 @@ import { useCallback } from 'react';
 import { NavigateFunction } from 'react-router-dom';
 import { AppToaster, ShowAppToaster } from 'renderer/scripts/toaster';
 import { QueryKeys } from 'renderer/scripts/utils';
-import { AutoTagType } from 'shared/constants';
+import { AutoTagType, similarSoundsPrefix } from 'shared/constants';
 
 interface Params {
   assetPath: string;
@@ -51,6 +51,11 @@ export default function FileContextMenu({
   const { data: canGenerateTransformersMetadata } = useQuery({
     queryKey: ['can-generate-metadata', assetPath, AutoTagType.Transformers],
     queryFn: () => window.api.canGenerateMetadata(assetPath, AutoTagType.Transformers),
+  });
+
+  const { data: indexedSound } = useQuery({
+    queryKey: [QueryKeys.indexedSounds, 'labels', assetPath],
+    queryFn: () => window.api.getIndexedSound(assetPath),
   });
 
   const handleBundleEdit = useCallback(
@@ -180,7 +185,7 @@ export default function FileContextMenu({
         />
       </Tooltip>
       <Tooltip
-        content="Describe the item using simple transformers. This often is inaccurate but good enough for semantic search. This will regenerate only missing metadata."
+        content="Tags files without tags on this computer. Sounds are tagged by what they sound like and their names if sound search is set up."
         hoverOpenDelay={2000}
       >
         <MenuItem
@@ -192,7 +197,7 @@ export default function FileContextMenu({
         />
       </Tooltip>
       <Tooltip
-        content="Describe the item using simple transformers. This often is inaccurate but good enough for semantic search. This will regenerated all metadata."
+        content="Tags all files again on this computer. Tags you added to sounds are kept, tags of images are replaced."
         hoverOpenDelay={2000}
       >
         <MenuItem
@@ -286,6 +291,15 @@ export default function FileContextMenu({
   return (
     <Menu>
       <MenuItem icon="folder-open" text="Open Folder" onClick={() => handleOpenPath(assetPath)} />
+      {indexedSound && !indexedSound.failed && (
+        <MenuItem
+          icon="volume-up"
+          text="Find Similar Sounds"
+          onClick={() =>
+            navigate(`/search/${encodeURIComponent(similarSoundsPrefix + normalize(assetPath))}/0`)
+          }
+        />
+      )}
       <MenuDivider />
       {describeMenu}
       {clearMenu}

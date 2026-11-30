@@ -136,7 +136,8 @@ Data lives beside the user's assets in readable formats, by design:
 - CLAP embeds audio and text into the same space. `sound-api.ts` runs the indexing task and reports status, `sound-index.ts` stores vectors in `.cache/soundIndex.bin`, `sound-model.ts` downloads the pinned model to `<userData>/models` and talks to `sound-worker.ts`.
 - Nothing is downloaded or indexed until the user starts it. Cancelling, from any place, sets `soundSearch` to `paused` and it stays stopped until they continue. Closing the project or app doesn't.
 - Copies of a sound in other formats share one vector through `getAlternatesKey`. Changing that key, the model or the padding requires bumping `VERSION` in `sound-index.ts`.
-- `sound-labels.ts` turns vectors into words to show to people. They are guesses, are not stored in the project and are not used by search. Their embeddings are cached next to the model.
+- The model only tells how well given words fit a sound. `sound-labels.ts` gives it those of `sound-vocabulary.ts` (the Universal Category System in `assets/ucs.json`, which is public domain, and AudioSet) to describe what it hears, and for tags also the words in names and descriptions (`sound-tags.ts`). Nothing is hand-picked; keep it that way. UCS words in a file name need little support from the sound, unless they are in many names of the library. Search compares sounds with the query itself and does not use these words.
+- `sound-results.ts` mixes sounds into the results of the search page. Generated tags are also stored in `generatedTags`, so that tagging again keeps the ones the user added.
 - The worker exits on cancel and after being idle, to free its memory. Keep decoding and inference out of the main process.
 - `src/main/preload.ts` is built separately for development. After adding IPC channels, run `npm run start:preload` before testing an unpackaged build, or the renderer won't see them.
 

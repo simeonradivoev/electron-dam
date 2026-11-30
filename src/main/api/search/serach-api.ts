@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { stat } from 'fs/promises';
-import path, { basename } from 'path';
+import path, { basename, normalize } from 'path';
 import '@orama/plugin-qps';
 import log from 'electron-log/main';
 import Store from 'electron-store';
@@ -12,6 +12,7 @@ import {
   FileFormatsToFileTypes,
   FileType,
   MainIpcGetter,
+  similarSoundsPrefix,
 } from '../../../shared/constants';
 import { addTask } from '../../managers/task-manager';
 import { getVirtualBundles, tryGetBundleEntryFromFolderPath } from '../bundles-api';
@@ -33,6 +34,10 @@ import {
   loadIndex,
   persistIndex,
 } from './Orama';
+import { findSounds, findSoundsLike, mixSounds, RankedEntry, rankSounds } from './sound-results';
+
+/** How many text results are ranked together with sounds, more if a later page needs them */
+const MIXED_TEXT_RESULTS = 500;
 
 /** Splits a path into words on separators, case changes and between letters and numbers */
 export function getPathKeywords(filePath: string) {
@@ -259,25 +264,55 @@ export function InitializeSearchApi(
     return !!metadata?.description;
   };
 
-  api.search = async (query: string, typeFilter: FileType[], page: number) => {
-    const results = await search(store, query, typeFilter, page);
-    return {
-      nodes: await Promise.all(
-        results.hits.map(async (h) => {
-          const entry = {
-            ...h.document,
-            tags:
-              h.document.tags
-                ?.map((t) => ({ tag: t, score: stringSimilarity(t, query) }))
-                .sort((a, b) => b.score - a.score)
-                .map((t) => t.tag) ?? [],
-            score: h.score,
-          } satisfies SearchEntryResult as SearchEntryResult;
+  /** The results of one page, and how many there are on all pages */
+  async function searchAll(
+    query: string,
+    typeFilter: FileType[],
+    page: number,
+    bySound: boolean,
+  ): Promise<{ ranked: RankedEntry[]; count: number }> {
+    const pageSize = getSetting(store, 'searchResultsPerPage');
+    const getPage = (ranked: RankedEntry[]) => ranked.slice(page * pageSize, (page + 1) * pageSize);
 
-          return entry;
-        }),
-      ),
-      count: results.count,
+    if (bySound || query.startsWith(similarSoundsPrefix)) {
+      const ranked = rankSounds(
+        query.startsWith(similarSoundsPrefix)
+          ? await findSoundsLike(normalize(query.slice(similarSoundsPrefix.length)))
+          : await findSounds(query),
+      );
+      return { ranked: getPage(ranked), count: ranked.length };
+    }
+
+    const includesAudio = typeFilter.length === 0 || typeFilter.includes(FileType.Audio);
+    const sounds = includesAudio ? await findSounds(query) : [];
+    if (sounds.length === 0) {
+      const { hits, count } = await search(store, query, typeFilter, page);
+      return {
+        ranked: hits.map(({ document: entry, score }) => ({ entry, score })),
+        count,
+      };
+    }
+    const limit = Math.max(MIXED_TEXT_RESULTS, (page + 1) * pageSize);
+    const { hits, count } = await search(store, query, typeFilter, 0, limit);
+    const onlyAudio = typeFilter.length === 1;
+    const ranked = mixSounds(hits, sounds, onlyAudio);
+    return { ranked: getPage(ranked), count: count + ranked.length - hits.length };
+  }
+
+  api.search = async (query, typeFilter, page, bySound) => {
+    const { ranked, count } = await searchAll(query, typeFilter, page, !!bySound);
+    return {
+      nodes: ranked.map(({ entry, score, soundSimilarity }) => ({
+        ...entry,
+        tags:
+          entry.tags
+            ?.map((t) => ({ tag: t, score: stringSimilarity(t, query) }))
+            .sort((a, b) => b.score - a.score)
+            .map((t) => t.tag) ?? [],
+        score,
+        soundSimilarity,
+      })),
+      count,
       pageSize: getSetting(store, 'searchResultsPerPage'),
     };
   };

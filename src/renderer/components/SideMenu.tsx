@@ -120,7 +120,9 @@ function SideMenu() {
         variant="minimal"
         active={!!useMatch('search/*')}
         onClick={() => {
-          navigate(searchQuery ? `/search/${searchQuery}/${searchPage}` : '/search');
+          navigate(
+            searchQuery ? `/search/${encodeURIComponent(searchQuery)}/${searchPage}` : '/search',
+          );
         }}
         icon="search"
       />

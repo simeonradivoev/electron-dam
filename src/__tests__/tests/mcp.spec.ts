@@ -268,6 +268,29 @@ test.describe.serial('MCP server', () => {
     expect(await get('Test Sounds/brick_wall.png')).toBeNull();
   });
 
+  test('Searches by sound in the app', async () => {
+    const search = async (query: string, page = 0, bySound = false) =>
+      (await ipcMainApiInvokeHandler(electronApp, 'search', query, [], page, bySound)) as {
+        nodes: SearchEntryResult[];
+        count: number;
+      };
+    const similar = await search('similar:Test Sounds/Mp3/gun_rifleShot_03.wav');
+    expect(similar).toMatchObject({
+      count: 1,
+      nodes: [
+        {
+          id: path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
+          soundSimilarity: expect.closeTo(0.6),
+        },
+      ],
+    });
+    expect((await search('similar:Test Sounds/brick_wall.png')).count).toBe(0);
+    expect((await search('similar:../secret.wav')).count).toBe(0);
+    // There's no model to compare text with, so only names are searched
+    expect((await search('rifle', 0, true)).count).toBe(0);
+    expect((await search('rifle')).count).toBe(3);
+  });
+
   test('Saves audio previews when there are no thumbnails yet', async () => {
     const thumbnails = path.join(projectDir, '.cache', 'thumbnails');
     rmSync(thumbnails, { recursive: true, force: true });

@@ -1,10 +1,11 @@
 import { readFile, stat } from 'fs/promises';
-import path, { extname, normalize } from 'path';
+import path, { basename, dirname, extname, normalize } from 'path';
 import {
   AudioClassificationOutput,
   ImageClassificationOutput,
   pipeline,
 } from '@huggingface/transformers';
+import log from 'electron-log/main';
 import Store from 'electron-store';
 import { Ollama } from 'ollama';
 import sharp from 'sharp';
@@ -21,6 +22,7 @@ import {
 import { decodeAudioFile, mixToMono, resample } from '../audio';
 import { addTask } from '../managers/task-manager';
 import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync, mkdirs } from '../util';
+import { audioTagger, getAudioTaggerLabels } from './audio-tagger';
 import { checkMetadataIssues, findBundleInfoForFile } from './bundles-api';
 import { trackThumbnail } from './cache/thumbnail-cache';
 import {
@@ -32,9 +34,20 @@ import {
   skipUnwritable,
 } from './file-system-api';
 import { GetThumbnailPath, GetAbsoluteThumbnailPathForFile } from './protocols';
+import { tagSound } from './search/sound-api';
+import { mergeGeneratedTags } from './search/sound-tags';
 import { getSetting } from './settings';
 
 let ollama: Ollama;
+
+/** Older versions didn't store which tags they generated, but the audio tagger only knows a few */
+async function getGeneratedTags(meta: AnyMetadata) {
+  if (meta.generatedTags) {
+    return meta.generatedTags;
+  }
+  const labels = new Set(await getAudioTaggerLabels());
+  return meta.tags?.every((tag) => labels.has(tag)) ? meta.tags : undefined;
+}
 
 export default async function InitializeGenerateMetadataApi(
   api: MainIpcGetter,
@@ -45,6 +58,24 @@ export default async function InitializeGenerateMetadataApi(
   store.onDidChange('ollamaHost', (val) => {
     ollama = new Ollama({ host: val });
   });
+
+  async function classifyAudio(filePath: FilePath) {
+    const classifier = await pipeline('audio-classification', audioTagger, {
+      device: getSetting(store, 'embeddingDevice'),
+      dtype: 'q4',
+    });
+
+    const audioBuffer = await decodeAudioFile(filePath.absolute);
+    // The pipeline only resamples files it loads itself, raw samples must already match the model
+    const audioData = resample(
+      mixToMono(audioBuffer),
+      audioBuffer.sampleRate,
+      classifier.processor!.feature_extractor!.config.sampling_rate,
+    );
+
+    const output = (await classifier(audioData, { top_k: 6 })) as AudioClassificationOutput;
+    return output.map((m) => m.label.toLowerCase()).sort();
+  }
 
   async function autoFileMetadata(
     filePath: FilePath,
@@ -112,25 +143,13 @@ export default async function InitializeGenerateMetadataApi(
         return meta;
       }
       case FileType.Audio: {
-        const classifier = await pipeline(
-          'audio-classification',
-          'Xenova/ast-finetuned-audioset-10-10-0.4593',
-          {
-            device: getSetting(store, 'embeddingDevice'),
-            dtype: 'q4',
-          },
-        );
-
-        const audioBuffer = await decodeAudioFile(filePath.absolute);
-        // The pipeline only resamples files it loads itself, raw samples must already match the model
-        const audioData = resample(
-          mixToMono(audioBuffer),
-          audioBuffer.sampleRate,
-          classifier.processor!.feature_extractor!.config.sampling_rate,
-        );
-
-        const output = (await classifier(audioData, { top_k: 6 })) as AudioClassificationOutput;
-        const transformerTags = output.map((m) => m.label.toLowerCase()).sort();
+        const bundle = await findBundleInfoForFile(filePath);
+        const transformerTags =
+          (await tagSound(filePath, {
+            fileName: basename(filePath.path, ext),
+            folders: `${dirname(filePath.path)} ${bundle?.name ?? ''}`,
+            description: [...(bundle?.bundle.tags ?? []), bundle?.bundle.description].join(' '),
+          })) ?? (await classifyAudio(filePath));
 
         if (type === AutoTagType.Ollama) {
           const Labels = z.object({
@@ -143,7 +162,6 @@ export default async function InitializeGenerateMetadataApi(
               .describe('Labels describing the audio. A list of single word labels.'),
           });
 
-          const bundle = await findBundleInfoForFile(filePath);
           const images: string[] = [];
 
           let systemContent = `Describe the audio and assign labes.
@@ -193,6 +211,7 @@ export default async function InitializeGenerateMetadataApi(
 
           const meta = await operateOnMetadata(filePath, async (m) => {
             m.tags = labels.labels;
+            m.generatedTags = labels.labels;
             m.description = labels.description;
             return true;
           });
@@ -200,7 +219,8 @@ export default async function InitializeGenerateMetadataApi(
         }
 
         const meta = await operateOnMetadata(filePath, async (m) => {
-          m.tags = transformerTags;
+          m.tags = mergeGeneratedTags(m.tags ?? [], await getGeneratedTags(m), transformerTags);
+          m.generatedTags = transformerTags;
           return true;
         });
         return meta;
@@ -222,6 +242,10 @@ export default async function InitializeGenerateMetadataApi(
     let assetCount = 0;
     const assetSelector = async (node: FileTreeNode) => {
       const metadataIssues = await checkMetadataIssues(destinationPath.projectDir, node);
+      if (type === AutoTagType.Transformers) {
+        // It only makes tags, and works without knowing about the bundle
+        return !missingOnly || metadataIssues.missingTags;
+      }
       if (metadataIssues.hasBundle) {
         if (missingOnly) {
           if (metadataIssues.missingDescription) {
@@ -249,9 +273,17 @@ export default async function InitializeGenerateMetadataApi(
       destinationPath,
       async (node) => {
         if (await assetSelector(node)) {
-          await skipUnwritable(() =>
-            autoFileMetadata(destinationPath.with(node.path), type, abort),
-          );
+          try {
+            await skipUnwritable(() =>
+              autoFileMetadata(destinationPath.with(node.path), type, abort),
+            );
+          } catch (error) {
+            // One file that can't be read shouldn't stop the others
+            if (assetCount === 1 || abort.aborted || type === AutoTagType.Ollama) {
+              throw error;
+            }
+            log.warn(`Could not tag ${node.path}`, error);
+          }
           progress((progressValue += 1 / assetCount));
         }
       },
@@ -310,6 +342,9 @@ export default async function InitializeGenerateMetadataApi(
       } catch (error) {
         return false;
       }
+    }
+    if (type === AutoTagType.Transformers) {
+      return true;
     }
     const bundle = await findBundleInfoForFile(FilePath.fromStore(store, normalize(assetPath)));
     return !!bundle?.bundle.description;

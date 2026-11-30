@@ -48,6 +48,7 @@ import {
 
 interface MetadataIssues {
   missingDescription: boolean;
+  missingTags: boolean;
   canGenerateEmbeddings: boolean;
   missingEmbeddings: boolean;
   hasBundle: boolean;
@@ -57,6 +58,7 @@ export async function checkMetadataIssues(projectDir: string, node: FileTreeNode
   const metadata = await getMetadata(new FilePath(projectDir, node.path));
   return {
     missingDescription: !metadata?.description,
+    missingTags: !metadata?.tags?.length,
     canGenerateEmbeddings: !!metadata?.description,
     missingEmbeddings: !metadata?.embeddings,
     hasBundle: !!node.bundlePath,

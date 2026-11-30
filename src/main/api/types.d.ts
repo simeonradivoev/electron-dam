@@ -114,6 +114,8 @@ declare global {
     version: string;
   }
   interface FileMetadata extends Tags, Description {
+    /** Tags that were not added by the user, so that they can be generated again */
+    generatedTags?: string[];
     embeddings?: {
       model: string;
       data: number[];
@@ -206,6 +208,8 @@ declare global {
 
   interface SearchEntryResult extends SearchEntrySchema {
     score: number;
+    /** How similar the sound itself is to what was searched for */
+    soundSimilarity?: number;
   }
 
   export interface Task extends TaskMetadata {
