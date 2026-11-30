@@ -14,31 +14,37 @@ import { getMetadata, pathExistsSync, pathStat } from '../file-system-api';
 import { GetThumbnailPath } from '../protocols';
 import { getAllEntries, getEntry, search } from '../search/Orama';
 import getAlternatesKey from '../search/alternates';
+import { getPathKeywords } from '../search/serach-api';
 import { findSimilarSounds, getSoundCounts, searchSounds } from '../search/sound-api';
 import { getMcpProject, McpProject } from './mcp-project';
 import { defineTool, McpContent, McpTool, McpToolError } from './mcp-server';
 
-const MAX_SEARCH_LIMIT = 50;
+const MAX_MATCHES = 200;
+const MAX_LIST_LIMIT = 500;
 /** How many ranked results are considered when filtering and merging alternate files */
 const SEARCH_CANDIDATES = 2000;
 const MAX_DURATION_LOOKUPS = 300;
 const MAX_MEASURED_BYTES = 150 * 1024 * 1024;
 const MAX_CACHED_FILES = 2000;
 const MAX_DESCRIPTION = 300;
+const MAX_BUNDLE_DESCRIPTION = 1000;
 const PREVIEW_SIZE = 768;
 /** How much a lower rank counts less when results of different searches are combined */
 const RANK_OFFSET = 60;
-const SOUND_CANDIDATES = 100;
+const SOUND_CANDIDATES = 200;
 /** Sounds below this usually have nothing to do with the query */
 const MIN_SOUND_SIMILARITY = 0.15;
 
 export const mcpInstructions = `Electron DAM is the user's local library of game assets: audio, 3D models, images and video, grouped into bundles (asset packs).
 
-Start with library_overview, find candidates with search_assets, then call get_asset on a shortlist to compare them.
+Start with library_overview, find candidates with search_assets, then call get_asset on a shortlist to compare them. Use list_folder to see everything in a folder or bundle. It lists names only, and has more pages while it returns a nextOffset.
+
+To keep results short, narrow them with types, bundle, minMatch or minSoundSimilarity and ask for few matches. Only ask for details if names don't say enough.
 
 You likely can't hear audio, so judge it by evidence and don't claim to have listened to it:
 - "measured" facts in get_asset come from the actual samples and are reliable. Their summary words are rough, and a loop that isn't marked as seamless can still loop well.
-- Results found by "sound" come from a model that compared the audio with the query. It is good at kinds of sounds and moods, and weak at exact counts, words, negation and clips under half a second.
+- soundSimilarity, only on results found by sound, comes from a model that compared the audio with the query. Scores around 0.3 are already good for words. It is good at kinds of sounds and moods, and weak at exact counts, words, negation and clips under half a second.
+- match is the share of the query's words in the path, tags and description, and says nothing about quality. It is 0 for results found by meaning alone.
 - Names and bundle names come from the pack's author and are usually right about the source of a sound.
 - Tags and descriptions are often machine written and may have been guessed from the name. Treat them as hints.
 When taste matters, give the user two or three candidates to listen to and say why each fits.
@@ -50,7 +56,7 @@ const SOUND_SEARCH_MISSING =
   'Sound search is not set up for this project. The user can start it in Settings > Sound Search.';
 
 function text(value: unknown): McpContent[] {
-  return [{ type: 'text', text: JSON.stringify(value, undefined, 1) }];
+  return [{ type: 'text', text: JSON.stringify(value) }];
 }
 
 function requireProject(): McpProject {
@@ -66,7 +72,9 @@ function requireEntry(project: McpProject, id: string) {
   const entry = getEntry(id) ?? getEntry(normalize(id));
   if (!entry || !existsInProject(project, entry)) {
     const hint = project.indexing ? ' The project is still being indexed, so try again later.' : '';
-    throw new McpToolError(`No asset with id "${id}". Use an id from search_assets.${hint}`);
+    throw new McpToolError(
+      `No asset with id "${id}". Use an id from search_assets or list_folder.${hint}`,
+    );
   }
   return entry;
 }
@@ -76,12 +84,12 @@ function existsInProject(project: McpProject, entry: SearchEntrySchema) {
   return entry.isVirtual || pathExistsSync(new FilePath(project.projectDir, entry.path));
 }
 
-function shorten(value: string | undefined) {
+function shorten(value: string | undefined, length = MAX_DESCRIPTION) {
   const trimmed = value?.trim();
   if (!trimmed) {
     return undefined;
   }
-  return trimmed.length > MAX_DESCRIPTION ? `${trimmed.slice(0, MAX_DESCRIPTION)}…` : trimmed;
+  return trimmed.length > length ? `${trimmed.slice(0, length)}…` : trimmed;
 }
 
 function typeOf(entry: SearchEntrySchema) {
@@ -137,7 +145,7 @@ async function tryGetDuration(file: FilePath) {
 
 const overviewInput = z.object({
   bundleQuery: z.string().optional().describe('Only list bundles whose name contains this'),
-  limit: z.number().int().min(1).max(200).default(50).describe('How many bundles to list'),
+  limit: z.number().int().min(1).max(200).default(20).describe('How many bundles to list'),
   offset: z.number().int().min(0).default(0),
 });
 
@@ -183,9 +191,20 @@ async function libraryOverview({ bundleQuery, limit, offset }: z.infer<typeof ov
     },
     soundSearch: getSoundCounts(),
     bundleCount: bundles.length,
-    bundles: bundles.slice(offset, offset + limit),
+    // The id of a folder already ends with its name
+    bundles: bundles
+      .slice(offset, offset + limit)
+      .map(({ name, ...bundle }) =>
+        name === path.basename(bundle.id) ? bundle : { ...bundle, name },
+      ),
   });
 }
+
+const minSimilarityInput = z
+  .number()
+  .min(0)
+  .max(1)
+  .describe('How similar a sound must be to be found by sound');
 
 const searchInput = z.object({
   query: z
@@ -206,7 +225,17 @@ const searchInput = z.object({
     .boolean()
     .default(false)
     .describe('Include bundles the user owns but has not downloaded'),
-  limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).default(15),
+  minMatch: z
+    .number()
+    .min(0)
+    .max(1)
+    .default(0)
+    .describe(
+      "Share of the query's words that names, tags or descriptions must contain, 1 for all of them. Doesn't apply to results found by sound",
+    ),
+  minSoundSimilarity: minSimilarityInput.default(MIN_SOUND_SIMILARITY),
+  maxMatches: z.number().int().min(1).max(MAX_MATCHES).default(10),
+  details: z.boolean().default(false).describe('Include tags, descriptions and other formats'),
 });
 
 interface ResultGroup {
@@ -214,8 +243,32 @@ interface ResultGroup {
   score: number;
   /** Ids of the same asset in other formats */
   others: string[];
-  foundBy: ('name' | 'sound')[];
+  /** Share of the query's words found in text, undefined if only found by sound */
+  match?: number;
   similarity?: number;
+}
+
+function getWords(value: string) {
+  return getPathKeywords(value).toLowerCase().split(' ').filter(Boolean);
+}
+
+/** Also matches the start of words, and other way around for endings such as plurals */
+function matchesWord(word: string, queried: string) {
+  return (
+    word.startsWith(queried) ||
+    (word.length >= 4 && queried.startsWith(word) && queried.length - word.length <= 2)
+  );
+}
+
+function getMatch(entry: SearchEntrySchema, queried: string[]) {
+  if (queried.length === 0) {
+    return 0;
+  }
+  const words = getWords(
+    [entry.filename, entry.path, ...(entry.tags ?? []), entry.description].join(' '),
+  );
+  const found = queried.filter((q) => words.some((word) => matchesWord(word, q)));
+  return found.length / queried.length;
 }
 
 function roundSimilarity(similarity: number | undefined) {
@@ -237,7 +290,10 @@ async function searchAssets(
     minDurationSec,
     maxDurationSec,
     includeNotDownloaded,
-    limit,
+    minMatch,
+    minSoundSimilarity,
+    maxMatches,
+    details,
   }: z.infer<typeof searchInput>,
 ) {
   const project = requireProject();
@@ -249,10 +305,11 @@ async function searchAssets(
   if (mode === 'sound' && !sounds) {
     throw new McpToolError(SOUND_SEARCH_MISSING);
   }
-  const similarSounds = (sounds ?? []).filter((s) => s.similarity >= MIN_SOUND_SIMILARITY);
+  const similarSounds = (sounds ?? []).filter((s) => s.similarity >= minSoundSimilarity);
   const filtersDuration = minDurationSec !== undefined || maxDurationSec !== undefined;
   const bundleFilter = bundle && normalize(bundle).toLowerCase();
 
+  const queried = Array.from(new Set(getWords(query)));
   const groups = new Map<string, ResultGroup>();
   let rank = 0;
   named.forEach((entry) => {
@@ -264,12 +321,16 @@ async function searchAssets(
     if (!matchesBundle || (entry.isVirtual && !includeNotDownloaded)) {
       return;
     }
+    const match = getMatch(entry, queried);
+    if (match < minMatch) {
+      return;
+    }
     const key = entry.isVirtual ? entry.id : getAlternatesKey(entry);
     const group = groups.get(key);
     if (group) {
       group.others.push(entry.id);
     } else {
-      groups.set(key, { entry, score: 1 / (RANK_OFFSET + rank), others: [], foundBy: ['name'] });
+      groups.set(key, { entry, score: 1 / (RANK_OFFSET + rank), others: [], match });
       rank += 1;
     }
   });
@@ -279,7 +340,6 @@ async function searchAssets(
     if (group) {
       group.score += score;
       group.similarity = sound.similarity;
-      group.foundBy.push('sound');
       return;
     }
     const entry = getEntry(sound.path);
@@ -288,7 +348,6 @@ async function searchAssets(
         entry,
         score,
         others: [],
-        foundBy: ['sound'],
         similarity: sound.similarity,
       });
     }
@@ -298,8 +357,8 @@ async function searchAssets(
   const results: object[] = [];
   let durationLookups = 0;
   let stoppedEarly = false;
-  for (const { entry, others, foundBy, similarity } of ranked) {
-    if (results.length >= limit) {
+  for (const { entry, others, match, similarity } of ranked) {
+    if (results.length >= maxMatches) {
       break;
     }
     if (!existsInProject(project, entry)) {
@@ -324,14 +383,19 @@ async function searchAssets(
     }
     results.push({
       id: entry.id,
-      type: typeOf(entry),
+      // Extensions tell the types of files
+      ...(typeOf(entry) === FileType.Bundle ? { type: FileType.Bundle } : {}),
       ...(entry.isVirtual ? { name: entry.filename, notDownloaded: true } : {}),
       durationSec,
-      foundBy,
+      match: roundSimilarity(match),
       soundSimilarity: roundSimilarity(similarity),
-      tags: entry.tags?.slice(0, 12),
-      description: shorten(ownDescription(entry)),
-      sameAssetInOtherFormats: others.length > 0 ? others.slice(0, 6) : undefined,
+      ...(details
+        ? {
+            tags: entry.tags?.length ? entry.tags.slice(0, 12) : undefined,
+            description: shorten(ownDescription(entry)),
+            sameAssetInOtherFormats: others.length > 0 ? others.slice(0, 6) : undefined,
+          }
+        : {}),
     });
   }
 
@@ -342,6 +406,95 @@ async function searchAssets(
       ? { note: 'Stopped before checking every match. Use a narrower query or bundle.' }
       : {}),
     results,
+  });
+}
+
+const listInput = z.object({
+  folder: z
+    .string()
+    .default('')
+    .describe('Folder or bundle id, relative to the project. Leave empty for the project itself'),
+  recursive: z
+    .boolean()
+    .default(false)
+    .describe('List the assets in all subfolders too, instead of the subfolders'),
+  types: z.array(z.nativeEnum(FileType)).default([]).describe('Leave empty for all types'),
+  limit: z.number().int().min(1).max(MAX_LIST_LIMIT).default(100),
+  offset: z.number().int().min(0).default(0).describe('nextOffset of the previous page'),
+});
+
+const byName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+/** Windows paths are the same in any case */
+function toPathKey(value: string) {
+  return process.platform === 'win32' ? value.toLowerCase() : value;
+}
+
+/** Lists what is indexed rather than what is on disk, which keeps other files out of reach. */
+async function listFolder({ folder, recursive, types, limit, offset }: z.infer<typeof listInput>) {
+  const project = requireProject();
+  // Resolving also removes trailing separators
+  const id = path.relative(project.projectDir, path.resolve(project.projectDir, folder));
+  const prefixKey = id ? toPathKey(id + path.sep) : '';
+
+  let found = !id;
+  const assets: string[] = [];
+  const folders = new Map<string, number>();
+  getAllEntries().forEach((entry) => {
+    if (entry.isVirtual) {
+      return;
+    }
+    const isFolder =
+      typeOf(entry) === FileType.Bundle && path.extname(entry.path).toLowerCase() !== '.zip';
+    const key = toPathKey(entry.path);
+    if (!key.startsWith(prefixKey)) {
+      found = found || (isFolder && key === toPathKey(id));
+      return;
+    }
+    found = true;
+    if (types.length > 0 && !types.some((type) => type === typeOf(entry))) {
+      return;
+    }
+    const end = entry.path.indexOf(path.sep, prefixKey.length);
+    if (!isFolder && (recursive || end < 0)) {
+      assets.push(entry.id);
+    } else if (!recursive) {
+      const child = end < 0 ? entry.path : entry.path.slice(0, end);
+      folders.set(child, (folders.get(child) ?? 0) + (isFolder ? 0 : 1));
+    }
+  });
+  if (!found) {
+    const hint = project.indexing ? ' The project is still being indexed, so try again later.' : '';
+    throw new McpToolError(
+      `No folder "${folder}" with assets. Use one from list_folder or a bundle id from library_overview.${hint}`,
+    );
+  }
+
+  // Paged as one list, folders first, so that everything can be reached
+  assets.sort(byName.compare);
+  const sortedFolders = Array.from(folders.keys()).sort(byName.compare);
+  const end = offset + limit;
+  // Names without the folder, and slashes as they don't need escaping, to keep the list short
+  const toName = (file: string) => file.slice(prefixKey.length).replaceAll(path.sep, '/');
+  const exists = (file: string) => pathExistsSync(new FilePath(project.projectDir, file));
+  return text({
+    folder: id.replaceAll(path.sep, '/'),
+    ...(project.indexing ? { note: 'Indexing is in progress, the list may be incomplete.' } : {}),
+    folderCount: recursive ? undefined : sortedFolders.length,
+    assetCount: assets.length,
+    nextOffset: end < sortedFolders.length + assets.length ? end : undefined,
+    folders: recursive
+      ? undefined
+      : Object.fromEntries(
+          sortedFolders
+            .slice(offset, end)
+            .filter(exists)
+            .map((child) => [toName(child), folders.get(child)]),
+        ),
+    assets: assets
+      .slice(Math.max(0, offset - sortedFolders.length), Math.max(0, end - sortedFolders.length))
+      .filter(exists)
+      .map(toName),
   });
 }
 
@@ -362,12 +515,12 @@ async function describeBundle(project: McpProject, entry: SearchEntrySchema) {
     ...(entry.isVirtual
       ? { notDownloaded: true }
       : { absolutePath: path.join(project.projectDir, entry.path) }),
-    description: info?.bundle.description ?? (entry.description || undefined),
+    description: shorten(info?.bundle.description ?? entry.description, MAX_BUNDLE_DESCRIPTION),
     tags: entry.tags,
     license: info?.bundle.licenseType ?? 'unknown',
     sourceUrl: info?.bundle.sourceUrl,
     counts,
-    examples: files.slice(0, 20).map((file) => file.id),
+    examples: files.slice(0, 5).map((file) => file.id),
   };
 }
 
@@ -416,27 +569,29 @@ async function describeFile(project: McpProject, entry: SearchEntrySchema) {
 
 const similarInput = z.object({
   id: z.string().min(1).describe('Id of an audio asset'),
-  limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).default(10),
+  minSoundSimilarity: minSimilarityInput.default(0),
+  maxMatches: z.number().int().min(1).max(MAX_MATCHES).default(10),
 });
 
-async function findSimilar({ id, limit }: z.infer<typeof similarInput>) {
+async function findSimilar({ id, minSoundSimilarity, maxMatches }: z.infer<typeof similarInput>) {
   const project = requireProject();
   const entry = requireEntry(project, id);
   if (entry.fileType !== FileType.Audio) {
     throw new McpToolError('Only audio can be compared by sound.');
   }
-  const sounds = await findSimilarSounds(entry, limit);
+  const sounds = await findSimilarSounds(entry, maxMatches);
   if (!sounds) {
     throw new McpToolError(SOUND_SEARCH_MISSING);
   }
   return text(
     await Promise.all(
       sounds
+        .filter((sound) => sound.similarity >= minSoundSimilarity)
         .map((sound) => ({ ...sound, entry: getEntry(sound.path) }))
         .filter((sound) => sound.entry && existsInProject(project, sound.entry))
         .map(async (sound) => ({
           id: sound.path,
-          similarity: roundSimilarity(sound.similarity),
+          soundSimilarity: roundSimilarity(sound.similarity),
           durationSec: await tryGetDuration(new FilePath(project.projectDir, sound.path)),
         })),
     ),
@@ -444,7 +599,7 @@ async function findSimilar({ id, limit }: z.infer<typeof similarInput>) {
 }
 
 const getInput = z.object({
-  ids: z.array(z.string().min(1)).min(1).max(5).describe('Ids from search_assets'),
+  ids: z.array(z.string().min(1)).min(1).max(5).describe('Ids from search_assets or list_folder'),
 });
 
 async function getAssets({ ids }: z.infer<typeof getInput>) {
@@ -461,7 +616,9 @@ async function getAssets({ ids }: z.infer<typeof getInput>) {
   );
 }
 
-const previewInput = z.object({ id: z.string().min(1).describe('Id from search_assets') });
+const previewInput = z.object({
+  id: z.string().min(1).describe('Id from search_assets or list_folder'),
+});
 
 async function previewAsset({ id }: z.infer<typeof previewInput>): Promise<McpContent[]> {
   const project = requireProject();
@@ -517,6 +674,14 @@ export function createMcpTools(store: Store<StoreSchema>): McpTool[] {
         'Search assets by name, tags, meaning and, for audio, by what they sound like. Any word can match, so results are ranked rather than exact. Copies of an asset in other formats are merged into one result. Try two or three phrasings.',
       input: searchInput,
       call: (args) => searchAssets(store, args),
+    }),
+    defineTool({
+      name: 'list_folder',
+      title: 'List folder',
+      description:
+        'Everything in a folder or bundle, by name: its subfolders with the number of assets in them, and its assets. Names are relative: an id is the folder, a slash and the name, or only the name in the project itself. Copies in other formats are listed separately. Continue with nextOffset until there is none.',
+      input: listInput,
+      call: listFolder,
     }),
     defineTool({
       name: 'find_similar_sounds',

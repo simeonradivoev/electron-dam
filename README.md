@@ -50,8 +50,9 @@ Agents such as Claude Code can search your project through a local [MCP](https:/
 | Tool | What it does |
 | --- | --- |
 | `library_overview` | Asset counts, metadata coverage and bundles |
-| `search_assets` | Ranked search by name, tags and sound, with type, bundle and duration filters. Copies in other formats are merged |
-| `find_similar_sounds` | Audio that sounds like a given file |
+| `search_assets` | Ranked search by name, tags and sound, with type, bundle, duration, match rate and sound similarity filters, and a maximum number of matches. Copies in other formats are merged |
+| `list_folder` | Subfolders and assets of a folder or bundle, or all assets at any depth |
+| `find_similar_sounds` | Audio that sounds like a given file, with a minimum similarity and a maximum number of matches |
 | `get_asset` | File paths, license, metadata and measurements of up to 5 assets |
 | `preview_asset` | Images of textures, bundle covers and models you have viewed |
 

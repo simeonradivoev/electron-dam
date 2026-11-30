@@ -178,6 +178,7 @@ test.describe.serial('MCP server', () => {
     expect(tools.map((t: any) => t.name)).toEqual([
       'library_overview',
       'search_assets',
+      'list_folder',
       'find_similar_sounds',
       'get_asset',
       'preview_asset',
@@ -190,7 +191,7 @@ test.describe.serial('MCP server', () => {
       .poll(async () => (await callJsonTool('library_overview')).counts, { timeout: 15000 })
       .toEqual({ Audio: 3, Textures: 1, Bundle: 1 });
     expect((await callJsonTool('library_overview')).bundles).toEqual([
-      { id: 'Test Sounds', name: 'Test Sounds', assets: 4 },
+      { id: 'Test Sounds', assets: 4 },
     ]);
   });
 
@@ -198,6 +199,7 @@ test.describe.serial('MCP server', () => {
     const { results } = await callJsonTool('search_assets', {
       query: 'rifle shot',
       types: ['Audio'],
+      details: true,
     });
     expect(results).toHaveLength(2);
     expect(results.filter((r: any) => r.sameAssetInOtherFormats?.length === 1)).toHaveLength(1);
@@ -206,8 +208,85 @@ test.describe.serial('MCP server', () => {
     expect(long.results.map((r: any) => r.id)).toEqual([
       path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
     ]);
+    // Short unless asked for details
+    expect(Object.keys(long.results[0]).sort()).toEqual(['durationSec', 'id', 'match']);
     const invalid = await callTool('search_assets', { query: 'rifle', types: ['Nope'] });
     expect(invalid.isError).toBe(true);
+  });
+
+  test('Limits matches', async () => {
+    const find = async (args: object) =>
+      (await callJsonTool('search_assets', { types: ['Audio'], ...args })).results;
+    // Plurals and starts of words match too
+    expect(await find({ query: 'rifles gun', minMatch: 1 })).toHaveLength(2);
+    const half = await find({ query: 'rifle violin', minMatch: 0.5 });
+    expect(half.map((r: any) => r.match)).toEqual([0.5, 0.5]);
+    expect(await find({ query: 'rifle violin', minMatch: 0.6 })).toEqual([]);
+    expect(await find({ query: 'rifle', maxMatches: 1 })).toHaveLength(1);
+
+    const id = 'Test Sounds/Wav/gun_rifleShot_03.wav';
+    const similar = (args: object) => callJsonTool('find_similar_sounds', { id, ...args });
+    expect(await similar({ minSoundSimilarity: 0.5 })).toHaveLength(1);
+    expect(await similar({ minSoundSimilarity: 0.7 })).toEqual([]);
+    const results = await Promise.all(
+      [{ minMatch: 1.1 }, { minSoundSimilarity: -1 }, { maxMatches: 0 }].map((args) =>
+        callTool('search_assets', { query: 'rifle', ...args }),
+      ),
+    );
+    results.forEach((result) => expect(result.isError).toBe(true));
+  });
+
+  test('Lists folders', async () => {
+    const list = (args: object = {}) => callJsonTool('list_folder', args);
+    const [doors, mp3, wav] = ['Doors', 'Mp3', 'Wav'].map((d) => `${d}/gun_rifleShot_03.wav`);
+
+    expect(await list()).toEqual({
+      folder: '',
+      folderCount: 1,
+      assetCount: 0,
+      folders: { 'Test Sounds': 4 },
+      assets: [],
+    });
+    const bundle = {
+      folder: 'Test Sounds',
+      folderCount: 3,
+      assetCount: 1,
+      folders: { Doors: 1, Mp3: 1, Wav: 1 },
+      assets: ['brick_wall.png'],
+    };
+    expect(await list({ folder: 'Test Sounds' })).toEqual(bundle);
+    expect(await list({ folder: './Test Sounds/' })).toEqual(bundle);
+    expect(await list({ folder: bundleDir })).toEqual(bundle);
+    const inner = await list({ folder: 'Test Sounds/Wav' });
+    expect(inner).toMatchObject({ folder: 'Test Sounds/Wav', assets: ['gun_rifleShot_03.wav'] });
+    // Folder and name make an id
+    await callJsonTool('get_asset', { ids: [`${inner.folder}/${inner.assets[0]}`] });
+
+    // Copies in other formats aren't merged
+    expect(await list({ folder: 'Test Sounds', recursive: true })).toEqual({
+      folder: 'Test Sounds',
+      assetCount: 4,
+      assets: ['brick_wall.png', doors, mp3, wav],
+    });
+    expect(await list({ recursive: true, types: ['Audio'] })).toMatchObject({
+      assets: [doors, mp3, wav].map((name) => `Test Sounds/${name}`),
+    });
+    expect(await list({ folder: 'Test Sounds', types: ['Textures'] })).toMatchObject({
+      folderCount: 0,
+      assets: ['brick_wall.png'],
+    });
+
+    // Pages cover folders and then assets
+    const first = await list({ folder: 'Test Sounds', limit: 2 });
+    expect(first).toMatchObject({ nextOffset: 2, folders: { Doors: 1, Mp3: 1 }, assets: [] });
+    const second = await list({ folder: 'Test Sounds', limit: 2, offset: first.nextOffset });
+    expect(second).toMatchObject({ folders: { Wav: 1 }, assets: ['brick_wall.png'] });
+    expect(second.nextOffset).toBeUndefined();
+
+    // Neither parts of names nor anything outside of the project
+    const missing = ['Test', 'Nope', '..', '../', tempDir, 'Test Sounds/../..', '.cache'];
+    const results = await Promise.all(missing.map((folder) => callTool('list_folder', { folder })));
+    results.forEach((result) => expect(result.isError).toBe(true));
   });
 
   test('Measures audio', async () => {
@@ -239,7 +318,7 @@ test.describe.serial('MCP server', () => {
     expect(similar).toEqual([
       {
         id: path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
-        similarity: 0.6,
+        soundSimilarity: 0.6,
         durationSec: 2,
       },
     ]);
