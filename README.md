@@ -12,12 +12,15 @@ I created this app because I got to a point where I had a ton of assets accumula
 * HTML5 Video playback
 * Importing bundles from:
   * Humble Bundle
+  * Fab and the Unity Asset Store (lists what you own, downloads stay in their own apps)
 * Audio Preview with visualization
 * Easy Metadata Fetching with Ollama support
 * Light/Dark Mode using [Blueprint JS](https://blueprintjs.com/)
 * Tagging
-* Metadata Generation/Extraction with Ollama support
+* Metadata Generation/Extraction with Ollama support, or without it using bundled models
 * Advanced searching and filtering including Semantic Search
+* Filtering bundles by type, store and tags
+* Finding sounds by what they sound like
 * Stats and sorting
 * Virtual Bundles
 * Compressed bundle Support
@@ -25,11 +28,12 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Local MCP server so AI agents can find assets
 
 ## Supported formats
-* 3D Models: (obj, fbx, gltf, stl)
+* 3D Models: (obj, fbx, glb, gltf, stl)
 * Audio: (mp3, flac, wav, ogg)
 * Images: (png, jpg, gif, svg, apng, ico, bmp, webp)
-* Text: (txt, md)
-* Video: (mp4, mov, webm, mkv)
+* Text: (md)
+* Video: (mp4, mov, webm, mkv, avi, wmv)
+* Archives: (zip)
 
 ## How To Use
 I keep a minimal [wiki](https://github.com/simeonradivoev/electron-dam/wiki) as most features I've tried to make evident as much as I can in the UX or by adding tooltip all over the place.
@@ -53,8 +57,19 @@ Agents such as Claude Code can search your project through a local [MCP](https:/
 
 Most agents can't hear, so audio is decoded and measured for them: length, silence, loudness, attack, decay, brightness, number of events and how well it loops. Assets inside zip files are not searchable yet.
 
-### Sound Search
-Agents can also find audio by what it sounds like, for example "dull metal impact", even if the files have meaningless names. Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingface.co/laion/larger_clap_general) model (about 410 MB) once and then processes every sound on your computer, on the graphics card if possible. This takes a while on big libraries. Progress, time left and the resources it uses are shown there and in the task list. What was processed is listed there too, with words for what the model hears, which are also shown where a sound is played. The search page also finds sounds this way: they are mixed into the results, **By Sound** ignores names completely, and **Find Similar Sounds** is in the context menus. Once it is set up, sounds are also tagged with it, without Ollama. Tags come from names and descriptions that fit the sound, and from the [Universal Category System](https://universalcategorysystem.com) and AudioSet. It can be stopped at any time and continued later, and new sounds are picked up the next time the project opens.
+## Sound Search
+Finds audio by what it sounds like, for example "dull metal impact", even if the files have meaningless names. It is used by the search page and by agents.
+
+Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingface.co/laion/larger_clap_general) model (about 410 MB) once and then processes every sound on your computer, on the graphics card if possible. This takes a while on big libraries: an estimated 45 minutes for 9,000 sounds on an RTX 3080. Progress, time left and the resources it uses are shown there and in the task list. It can be stopped at any time and continued later, and new sounds are picked up the next time the project opens.
+
+* **Search page:** sounds that match are mixed into the results. **By Sound** ignores names completely, and **Find Similar Sounds** is in the context menus.
+* **What it hears:** processed sounds are listed in the settings with words for what the model hears. The words are also shown where a sound is played.
+* **Tags:** once it is set up, generating metadata for sounds uses it, without Ollama. Tags come from names and descriptions that fit the sound, and from the [Universal Category System](https://universalcategorysystem.com) and AudioSet. Tags you added are kept.
+
+It is good at kinds of sounds and moods, and weak at exact counts, spoken words, negation ("without") and clips under half a second.
+
+## Your Data
+Tags, descriptions and bundles are stored in readable files next to your assets, and older projects keep working. If opening one has to change files, they are first copied to `.dam-backup` in the project. Everything in `.cache` can be deleted and is made again.
 
 ## Roadmap
 You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/issues?q=is%3Aissue%20state%3Aopen%20label%3Aenhancement) but mostly I add things I find useful or missing. I am more of a hands off person as I have lots of active projects, so I may not be consistent but I did try and make the asset management be file based avoiding losses on tool change. 
@@ -71,8 +86,10 @@ You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/
 ![DarkMode](.github/Screenshots/electron_ONLVP4GnkT.png)
 
 ## 🔩 Technology Stack
-* [ASSIMP](https://github.com/assimp/assimp)
-* [Three.js](https://github.com/mrdoob/three.js/)
+* [Three.js](https://github.com/mrdoob/three.js/) and [threepipe](https://github.com/repalash/threepipe)
+* [Transformers.js](https://github.com/huggingface/transformers.js)
+* [Orama](https://github.com/oramasearch/orama)
+* [LokiJS](https://github.com/techfort/LokiJS)
 * [Electron](https://github.com/electron/electron)
 * [React](https://github.com/facebook/react)
 * [Blueprint.js](https://github.com/palantir/blueprint)

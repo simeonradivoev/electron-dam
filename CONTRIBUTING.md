@@ -29,10 +29,12 @@ Examples of unacceptable behavior:
 
 ### Getting Started
 
-1. Fork the repository
-2. Clone your fork: `git clone https://github.com/your-username/electron-dam.git`
-3. Install dependencies: `npm install`
-4. Create a new branch: `git checkout -b feature/your-feature-name`
+1. Install [Git LFS](https://git-lfs.com), the bundled models need it
+2. Fork the repository
+3. Clone your fork: `git clone https://github.com/your-username/electron-dam.git`
+4. Install dependencies: `npm install`
+5. Create a new branch: `git checkout -b feature/your-feature-name`
+6. Start the app: `npm start`
 
 ### Making Changes
 
@@ -138,7 +140,7 @@ docs: update README with installation instructions
 ### Pull Request Process
 
 1. Ensure your commits follow the Conventional Commits format above
-2. Update the CHANGELOG.md with details of changes (if applicable)
+2. Don't edit CHANGELOG.md, it is generated from the commit messages when releasing
 3. Ensure all tests pass
 4. Update documentation for any new features
 5. Create a Pull Request with a clear title and description
@@ -166,7 +168,10 @@ fix(scope): resolve bug
 
 ### Testing
 
-- Test your changes thoroughly before submitting
+- Test your changes thoroughly before submitting, on a copy of your library
+- Run `npm run build` and then `npm test`. The tests use the built app
+- Check types with `npx tsc --noEmit --skipLibCheck -p .` and formatting with `npx prettier --check "src/**/*.{ts,tsx}"`
+- Changes to stored data must not break existing libraries. See "Library compatibility" in [CLAUDE.md](CLAUDE.md) for when a migration is needed and how to test it
 - Add tests for new features
 - Ensure existing tests still pass
 
@@ -175,7 +180,7 @@ fix(scope): resolve bug
 - Update README.md for user-facing changes
 - Update code comments for API changes
 - Add JSDoc comments for new functions
-- Keep CHANGELOG.md updated
+- Update CLAUDE.md when the architecture, stored formats or conventions change. It is a good overview of the code, also for people
 
 ## Questions?
 

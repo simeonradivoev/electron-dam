@@ -27,7 +27,7 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` tests `src/main/storage` without the app. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
@@ -50,14 +50,15 @@ src/
       types.d.ts          global ambient types (FileTreeNode, BundleInfo, Task, ...)
       file-system-api.ts  traversal, metadata files, zip entries, chokidar watcher, index registry
       bundles-api.ts      bundle CRUD, download, export, home page stats
-      bundles/            bundle importers (Humble Bundle)
+      bundles/            importers: Humble Bundle, Fab, Unity (the last two share store-importer.ts)
       file-info-api.ts    details for a single file
       database-api.ts     per-project LokiJS load, migrations, project API setup
       callbacks.ts        reacts to file events and keeps the search index in sync
       protocols.ts        app:// and thumb:// protocols
       cache/              LRU thumbnail cache
-      search/             Orama index, embeddings, search IPC (file is spelled serach-api.ts)
-      mcp/                  local MCP server: HTTP protocol, tools, open project state
+      search/             Orama index, embeddings, sound search (sound-*.ts), search IPC (serach-api.ts)
+      audio-tagger.ts     labels of the bundled audio classifier (AudioSet)
+      mcp/                local MCP server: HTTP protocol, tools, open project state
       generate-metadata-api.ts  tags/descriptions through transformers.js or Ollama
       import-metadata-api.ts    metadata scraped from URLs (puppeteer, cheerio, Ollama)
     managers/task-manager.ts    task queue with progress and cancellation
@@ -123,11 +124,10 @@ Data lives beside the user's assets in readable formats, by design:
 
 ### Search and AI
 
-- Files go through `fileIndexRegistry`: `registerPre` handlers run first (hashing), then `register` handlers (embedding and indexing). The Orama index is gzipped to `.cache/searchIndex<hash>.json` and reused when the metadata hash matches.
+- Files go through `fileIndexRegistry`: `registerPre` handlers run first (hashing), then `register` handlers (embedding and indexing). The Orama index is gzipped to `.cache/searchIndex-v<indexVersion>-<hash>.json` and reused when the metadata hash matches.
 - Text embeddings use `Xenova/gte-small`, 384 dimensions. Changing the model means updating `vector[384]` in `Orama.ts`. Stored embeddings carry the model name and a description hash, and are regenerated when either differs.
 - The image and audio classifiers are bundled in `assets/models`; `gte-small` is not, and is cached under Electron's `appData`.
 - Ollama is optional; host and model are settings.
-
 - Transformers.js doesn't resample raw samples. Decode audio with `decodeAudioFile`, then `mixToMono` and `resample` to the model's rate. Never call `audio-decode` directly: its decoders are shared and it needs a `node-wav` workaround.
 - Bump `indexVersion` in `Orama.ts` when the schema or the indexed fields change, otherwise cached indexes hide it. `keywords` holds the path split into words, because the tokenizer keeps `_` and `-` together.
 
@@ -147,10 +147,11 @@ Data lives beside the user's assets in readable formats, by design:
 - `mcp-server.ts` implements the protocol by hand (tools only) and checks the token, `Host` and `Origin`. Keep those checks for anything added.
 - Add tools in `mcp-tools.ts` with `defineTool`. They are read-only, take ids from the search index only (`requireEntry`), and throw `McpToolError` for messages meant for the agent. Keep results small; clients cap them.
 - Present machine written metadata as unverified, and only call something measured if it comes from the file itself.
+- When a tool or its results change, update `mcpInstructions` too: it's all agents know about how far to trust them.
 
 ### Tasks
 
-Run long work with `addTask(label, (signal, progress) => ..., options)`. Honour the abort signal and report progress from 0 to 1. `blocking: true` replaces the UI with a progress screen, `silent: true` suppresses the toast.
+Run long work with `addTask(label, (signal, progress) => ..., options)`. Honour the abort signal and report progress from 0 to 1, with an optional second argument saying what it is doing, such as the resources it uses. `blocking: true` replaces the UI with a progress screen, `silent: true` suppresses the toast.
 
 ### Renderer
 
@@ -211,6 +212,15 @@ Also try it on a copy of a real library, never on the original. A change to stor
 - `audio-decode` is loaded through `eval("import(...)")` on purpose, as a workaround for CommonJS output.
 - Main code uses `electron-log/main` and the renderer `electron-log/renderer`; avoid `console`.
 - `ignoredFilesMatch` / `supportedFilesMatch` decide what counts as an asset. Use them in any new traversal.
+
+## Documentation
+
+Update the docs in the same commit as the change they describe, and check claims against the code before writing them.
+
+- `README.md`: what users can see or do, such as features, formats, settings, MCP tools, importers and downloads.
+- `CLAUDE.md`: what someone changing the code must know, such as layout, formats, invariants and gotchas. Not what reading the code tells anyway.
+- `CONTRIBUTING.md`: setup, tests and conventions.
+- Don't edit `CHANGELOG.md`, it's generated from commit messages.
 
 ## Git and releases
 
