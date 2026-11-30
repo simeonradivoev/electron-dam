@@ -44,6 +44,7 @@ src/
     preload.ts            generates window.api / window.apiCallbacks from the IPC schema
     audio.ts              decode, mix down and resample audio
     audio-facts.ts        measurements that describe a sound to agents
+    sound-worker.ts       separate process that runs CLAP, its own webpack entry
     util.ts               FilePath, getProjectDir, ignore/support matchers, async helpers
     api/                  feature modules, each exporting Initialize*Api
       types.d.ts          global ambient types (FileTreeNode, BundleInfo, Task, ...)
@@ -105,7 +106,7 @@ Data lives beside the user's assets in readable formats, by design:
 | Folder bundle                                               | `<folder>/bundle.json`, optional `Preview.*` and `Readme.md` |
 | Zip bundle                                                  | `<name>.zip.bundle.json` next to the zip                     |
 | Virtual bundles (no local files)                            | `bundles` collection in `<project>/dam-database.db` (LokiJS) |
-| Thumbnails and search index                                 | `<project>/.cache/`                                          |
+| Thumbnails, search index and sound index                    | `<project>/.cache/`                                          |
 | App settings                                                | electron-store, validated by `StoreSchemaZod`                |
 
 - Read and write metadata through `getMetadata` / `operateOnMetadata`; `getMetaId` picks the right file. The `operateOnMetadata` callback returns `true` to save. It throws when asked to create metadata for a folder that isn't a bundle yet.
@@ -127,6 +128,14 @@ Data lives beside the user's assets in readable formats, by design:
 
 - Transformers.js doesn't resample raw samples. Decode audio with `decodeAudioFile`, then `mixToMono` and `resample` to the model's rate. Never call `audio-decode` directly: its decoders are shared and it needs a `node-wav` workaround.
 - Bump `indexVersion` in `Orama.ts` when the schema or the indexed fields change, otherwise cached indexes hide it. `keywords` holds the path split into words, because the tokenizer keeps `_` and `-` together.
+
+### Sound search
+
+- CLAP embeds audio and text into the same space. `sound-api.ts` runs the indexing task and reports status, `sound-index.ts` stores vectors in `.cache/soundIndex.bin`, `sound-model.ts` downloads the pinned model to `<userData>/models` and talks to `sound-worker.ts`.
+- Nothing is downloaded or indexed until the user starts it. Cancelling, from any place, sets `soundSearch` to `paused` and it stays stopped until they continue. Closing the project or app doesn't.
+- Copies of a sound in other formats share one vector through `getAlternatesKey`. Changing that key, the model or the padding requires bumping `VERSION` in `sound-index.ts`.
+- The worker exits on cancel and after being idle, to free its memory. Keep decoding and inference out of the main process.
+- `src/main/preload.ts` is built separately for development. After adding IPC channels, run `npm run start:preload` before testing an unpackaged build, or the renderer won't see them.
 
 ### MCP server
 

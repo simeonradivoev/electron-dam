@@ -46,11 +46,15 @@ Agents such as Claude Code can search your project through a local [MCP](https:/
 | Tool | What it does |
 | --- | --- |
 | `library_overview` | Asset counts, metadata coverage and bundles |
-| `search_assets` | Ranked search with type, bundle and duration filters. Copies in other formats are merged |
+| `search_assets` | Ranked search by name, tags and sound, with type, bundle and duration filters. Copies in other formats are merged |
+| `find_similar_sounds` | Audio that sounds like a given file |
 | `get_asset` | File paths, license, metadata and measurements of up to 5 assets |
 | `preview_asset` | Images of textures, bundle covers and models you have viewed |
 
 Most agents can't hear, so audio is decoded and measured for them: length, silence, loudness, attack, decay, brightness, number of events and how well it loops. Assets inside zip files are not searchable yet.
+
+### Sound Search
+Agents can also find audio by what it sounds like, for example "dull metal impact", even if the files have meaningless names. Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingface.co/laion/larger_clap_general) model (about 410 MB) once and then processes every sound on your computer, on the graphics card if possible. This takes a while on big libraries. Progress, time left and the resources it uses are shown there and in the task list. It can be stopped at any time and continued later, and new sounds are picked up the next time the project opens.
 
 ## Roadmap
 You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/issues?q=is%3Aissue%20state%3Aopen%20label%3Aenhancement) but mostly I add things I find useful or missing. I am more of a hands off person as I have lots of active projects, so I may not be consistent but I did try and make the asset management be file based avoiding losses on tool change. 

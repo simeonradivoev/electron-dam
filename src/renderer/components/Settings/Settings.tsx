@@ -6,6 +6,7 @@ import Agents from './Agents';
 import Debug from './Debug';
 import General from './General';
 import Metadata from './Metadata';
+import SoundSearch from './SoundSearch';
 
 function Settings() {
   const navigate = useNavigate();
@@ -23,6 +24,7 @@ function Settings() {
         <Tab icon="search-template" id="metadata" title="Metadata" />
         <Tab icon="user" id="accounts" title="Accounts" />
         <Tab icon="chat" id="agents" title="Agents" />
+        <Tab icon="volume-up" id="sounds" title="Sound Search" />
         <Tab icon="bug" id="debug" title="Debug" />
         <Tab icon="help" id="help" title="Help" />
         <Tab icon="info-sign" id="about" title="About" />
@@ -37,6 +39,7 @@ function Settings() {
         <Tab className="settings-content" id="metadata" panel={<Metadata />} />
         <Tab className="settings-content" id="accounts" panel={<Accounts />} />
         <Tab className="settings-content" id="agents" panel={<Agents />} />
+        <Tab className="settings-content full" id="sounds" panel={<SoundSearch />} />
         <Tab className="settings-content" id="debug" panel={<Debug />} />
         <Tab className="settings-content" id="help" />
         <Tab className="settings-content" id="about" panel={<About />} />

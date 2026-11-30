@@ -1514,6 +1514,37 @@ textarea.changed {
     }
   }
 
+  .sound-search {
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+  }
+
+  .sound-search-progress {
+    margin: 0.75em 0;
+  }
+
+  .resource-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em 2em;
+    margin-bottom: 0.75em;
+  }
+
+  .resource-fact .bp6-heading {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .resource-meter-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 1em;
+    margin-bottom: 0.25em;
+    font-variant-numeric: tabular-nums;
+  }
+
   .settings-content {
     padding: 1em;
     padding-top: 0;

@@ -179,6 +179,10 @@ export const channelsSchema = {
     importBundles: {} as ChannelGetter<void, [provider: LoginProvider]>,
     getMcpStatus: {} as ChannelGetter<McpStatus>,
     resetMcpToken: {} as ChannelGetter<void>,
+    getSoundSearchStatus: {} as ChannelGetter<SoundSearchStatus>,
+    startSoundSearch: {} as ChannelGetter<void>,
+    stopSoundSearch: {} as ChannelGetter<void>,
+    deleteSoundSearch: {} as ChannelGetter<void>,
   },
   on: {
     fileAdded: {} as ChannelSub<[path: string]>,
@@ -366,6 +370,8 @@ export const StoreSchemaZod = z
   .object({
     projectDirectory: z.string().default(''),
     mcpToken: z.string().optional(),
+    /** Paused means the user stopped it, so it only continues when they start it again */
+    soundSearch: z.enum(['off', 'on', 'paused']).default('off'),
     windowSize: z
       .object({
         width: z.number(),

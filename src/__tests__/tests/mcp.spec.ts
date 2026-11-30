@@ -33,6 +33,22 @@ function createWav(seconds: number, sample: (time: number) => number) {
 
 const tone = (time: number, frequency: number) => Math.sin(2 * Math.PI * frequency * time);
 
+/** Sound index with a vector per path, in the format sound-index.ts reads */
+function createSoundIndex(sounds: { key: string; path: string; vector: number[] }[]) {
+  const header = Buffer.from(
+    JSON.stringify({
+      version: 1,
+      model: 'Xenova/larger_clap_general',
+      entries: sounds.map(({ key, path: file }) => ({ key, path: file, size: 1, mtimeMs: 1 })),
+    }),
+  );
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(header.length);
+  const vectors = new Float32Array(sounds.length * 512);
+  sounds.forEach(({ vector }, i) => vectors.set(vector, i * 512));
+  return Buffer.concat([length, header, Buffer.from(vectors.buffer)]);
+}
+
 function getFreePort(): Promise<number> {
   return new Promise((resolve) => {
     const server = createServer();
@@ -92,6 +108,22 @@ test.describe.serial('MCP server', () => {
       .png()
       .toFile(path.join(bundleDir, 'brick_wall.png'));
     writeFileSync(path.join(tempDir, 'secret.wav'), hit);
+    mkdirSync(path.join(projectDir, '.cache'));
+    writeFileSync(
+      path.join(projectDir, '.cache', 'soundIndex.bin'),
+      createSoundIndex([
+        {
+          key: 'Audio/test/sounds/gun_rifleshot_03',
+          path: path.join('Test Sounds', 'Wav', 'gun_rifleShot_03.wav'),
+          vector: [1, 0],
+        },
+        {
+          key: 'Audio/test/sounds/doors/gun_rifleshot_03',
+          path: path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
+          vector: [0.6, 0.8],
+        },
+      ]),
+    );
 
     electronApp = await electron.launch({
       args: [mainPath, `--user-data-dir=${path.join(tempDir, 'user')}`],
@@ -146,6 +178,7 @@ test.describe.serial('MCP server', () => {
     expect(tools.map((t: any) => t.name)).toEqual([
       'library_overview',
       'search_assets',
+      'find_similar_sounds',
       'get_asset',
       'preview_asset',
     ]);
@@ -196,6 +229,36 @@ test.describe.serial('MCP server', () => {
     expect(hum.measured.brightnessHz).toBeGreaterThan(5900);
     expect(hum.measured.brightnessHz).toBeLessThan(6100);
     expect(hum.measured.loop.seamlessLikely).toBe(true);
+  });
+
+  test('Finds similar sounds', async () => {
+    // Copies in other formats share an embedding
+    const similar = await callJsonTool('find_similar_sounds', {
+      id: 'Test Sounds/Mp3/gun_rifleShot_03.wav',
+    });
+    expect(similar).toEqual([
+      {
+        id: path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
+        similarity: 0.6,
+        durationSec: 2,
+      },
+    ]);
+    expect(
+      (await callTool('find_similar_sounds', { id: 'Test Sounds/brick_wall.png' })).isError,
+    ).toBe(true);
+  });
+
+  test('Leaves sound search off until it is started', async () => {
+    expect(await ipcMainApiInvokeHandler(electronApp, 'getSoundSearchStatus')).toMatchObject({
+      state: 'off',
+      modelReady: false,
+      indexed: 2,
+      total: 2,
+    });
+    // Text can't be compared without the model, but the rest of the search has to work
+    expect((await callTool('search_assets', { query: 'rifle', mode: 'sound' })).isError).toBe(true);
+    const { results } = await callJsonTool('search_assets', { query: 'rifle' });
+    expect(results.length).toBeGreaterThan(0);
   });
 
   test('Previews images', async () => {

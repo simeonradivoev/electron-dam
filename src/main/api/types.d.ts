@@ -70,6 +70,31 @@ declare global {
     url: string;
     token?: string;
   }
+  interface SoundSearchStatus {
+    state: 'off' | 'on' | 'paused';
+    phase?: 'downloading' | 'indexing';
+    /** Sounds with at least one current embedding, and all sounds in the project */
+    indexed: number;
+    total: number;
+    failed: number;
+    /** Of the current run */
+    soundsPerSecond?: number;
+    secondsLeft?: number;
+    downloadedBytes?: number;
+    modelReady: boolean;
+    modelBytes: number;
+    indexBytes: number;
+    resources?: SoundSearchResources;
+  }
+  interface SoundSearchResources {
+    /** Of the whole processor */
+    cpuPercent: number;
+    memoryBytes: number;
+    totalMemoryBytes: number;
+    device?: string;
+    /** Of the whole computer, as it can't be measured per process */
+    gpu?: { name: string; percent: number; memoryBytes: number; totalMemoryBytes: number };
+  }
   interface VersionMetadata {
     version: string;
   }
@@ -179,6 +204,8 @@ declare global {
     label: string;
     status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELED';
     progress?: number;
+    /** What the task is doing right now */
+    detail?: string;
     error?: string;
     options: { blocking?: boolean; silent?: boolean; icon?: IconName };
     userData?: any;
@@ -197,7 +224,7 @@ declare global {
 
   type AnyMetadata = FileMetadata & Tags & Description & IndexSchema & Bundle & AudioMetadata;
 
-  type ProgressReporter = (progress: number) => void;
+  type ProgressReporter = (progress: number, detail?: string) => void;
 
   interface FileLoaderRegistry {
     registerPre: (...indexers: FileIndexingHandler[]) => void;

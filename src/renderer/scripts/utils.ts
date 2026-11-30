@@ -66,6 +66,7 @@ export const QueryKeys = {
   delete: 'delete',
   download: 'download',
   mcpStatus: 'mcpStatus',
+  soundSearch: 'soundSearch',
 };
 
 export const Help = {

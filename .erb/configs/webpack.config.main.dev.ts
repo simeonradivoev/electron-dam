@@ -25,11 +25,14 @@ const configuration: webpack.Configuration = {
 
   target: 'electron-main',
 
-  entry: path.join(webpackPaths.srcMainPath, 'main.ts'),
+  entry: {
+    main: path.join(webpackPaths.srcMainPath, 'main.ts'),
+    'sound-worker': path.join(webpackPaths.srcMainPath, 'sound-worker.ts'),
+  },
 
   output: {
     path: webpackPaths.distMainPath,
-    filename: 'main.js',
+    filename: '[name].js',
     library: {
       type: 'commonjs2',
     },

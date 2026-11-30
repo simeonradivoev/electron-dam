@@ -19,6 +19,7 @@ import InitializeFileSystemApi from './file-system-api';
 import { openMcpProject } from './mcp/mcp-project';
 import { projectEvents } from './project-api';
 import { InitializeSearchApi } from './search/serach-api';
+import { InitializeSoundApi } from './search/sound-api';
 
 export function LoadDatabaseExact(
   apiCallbacks: MainIpcCallbacks,
@@ -80,6 +81,7 @@ export function LoadDatabaseExact(
       database.name = appVersion;
       const databaseAbortController = new AbortController();
       const mcp = openMcpProject(directory);
+      let startSounds: (() => Promise<void>) | undefined;
       let fileSystemApi: ReturnType<typeof InitializeFileSystemApi>;
       const reIndexTask = () =>
         addTask(
@@ -110,6 +112,8 @@ export function LoadDatabaseExact(
             fileSystemApi.fileIndexRegistry,
           );
 
+          const soundApi = InitializeSoundApi(api, store, directory);
+          startSounds = soundApi.startAutomatically;
           InitializeDatabaseCallbacks(store, database);
           api.reIndexFiles = reIndexTask;
           registerMainHandlers(api);
@@ -118,6 +122,7 @@ export function LoadDatabaseExact(
             mcp.close();
             fileSystemApi.cleanup();
             searchApi.cleanup();
+            soundApi.cleanup();
             unregisterMainHandlers(api);
             databaseAbortController.abort('Database Closed');
           });
@@ -125,7 +130,10 @@ export function LoadDatabaseExact(
         { blocking: true, silent: true, signal: databaseAbortController.signal },
       );
 
-      reIndexTask();
+      // Sounds are looked up in the search index
+      reIndexTask()
+        .then(() => startSounds?.())
+        .catch((e) => log.error(e));
       resolve(database);
     });
   });

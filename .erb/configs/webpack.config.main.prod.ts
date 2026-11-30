@@ -24,6 +24,7 @@ const configuration: webpack.Configuration = {
   entry: {
     main: path.join(webpackPaths.srcMainPath, 'main.ts'),
     preload: path.join(webpackPaths.srcMainPath, 'preload.ts'),
+    'sound-worker': path.join(webpackPaths.srcMainPath, 'sound-worker.ts'),
   },
   output: {
     path: webpackPaths.distMainPath,

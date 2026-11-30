@@ -16,6 +16,7 @@ function getActiveTasks(): TaskMetadata[] {
       label: task.label,
       status: task.status,
       progress: task.progress,
+      detail: task.detail,
       error: task.error,
       options: task.options,
     };
@@ -105,8 +106,9 @@ export function addTask<T>(
       }, 300);
 
       try {
-        const report = (p: number) => {
+        const report = (p: number, detail?: string) => {
           task.progress = p;
+          task.detail = detail;
           dirty = true;
         };
 
@@ -122,6 +124,9 @@ export function addTask<T>(
           task.error = error.message;
         }
         emitUpdate(id);
+        if (task.status === 'CANCELED') {
+          emitEnded(id);
+        }
         throw error;
       } finally {
         tasks.delete(id);

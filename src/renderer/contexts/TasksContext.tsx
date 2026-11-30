@@ -2,6 +2,7 @@
 /* eslint-disable promise/catch-or-return */
 import {
   Button,
+  Classes,
   H5,
   IconName,
   IconSize,
@@ -53,6 +54,9 @@ export function TasksProvider({ children }: { children: ReactNode | ReactNode[] 
               <H5>{task.label}</H5>
             </div>
 
+            {task.detail && task.status === 'RUNNING' && (
+              <div className={Classes.TEXT_MUTED}>{task.detail}</div>
+            )}
             {task.error}
 
             <div className="task-actions">
@@ -124,7 +128,11 @@ export function TasksProvider({ children }: { children: ReactNode | ReactNode[] 
         queryClient.setQueryData(['tasks', projectDirectory], newTasks);
       } else if (type === TaskUpdateType.Update) {
         // Use a function to ensure React sees this as a state change
-        queryClient.setQueryData(['tasks', projectDirectory], tasksParam);
+        queryClient.setQueryData<TaskMetadata[]>(['tasks', projectDirectory], (existing = []) => {
+          const updated = new Map(existing.map((t) => [t.id, t]));
+          tasksParam.forEach((t) => updated.set(t.id, t));
+          return Array.from(updated.values());
+        });
         AppToaster.then((toaster) => {
           const existingToast = toaster
             .getToasts()

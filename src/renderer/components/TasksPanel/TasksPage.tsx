@@ -71,6 +71,10 @@ function Task({
         </div>
       )}
 
+      {task.status === 'RUNNING' && task.detail && (
+        <Text className={Classes.TEXT_MUTED}>{task.detail}</Text>
+      )}
+
       {task.error && <Text className="task-error">{task.error}</Text>}
 
       <div className="task-actions">
