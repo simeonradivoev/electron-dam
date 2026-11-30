@@ -34,6 +34,17 @@ import {
   persistIndex,
 } from './Orama';
 
+/** Splits a path into words on separators, case changes and between letters and numbers */
+export function getPathKeywords(filePath: string) {
+  return filePath
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Za-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([A-Za-z])/g, '$1 $2')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 0)
+    .join(' ');
+}
+
 export async function removeIndex(filePath: FilePath) {
   await remove(filePath);
 }
@@ -52,8 +63,10 @@ export async function updateFileFromPath(projectDir: string, id: string, bundle?
     filename: bundle?.isVirtual ? bundle.name : basename(id),
     description: meta?.description ?? '',
     path: id,
+    keywords: getPathKeywords(bundle?.isVirtual ? bundle.name : id),
     fileType: FileFormatsToFileTypes.get(ext),
-    tags: meta?.tags,
+    // The search plugin fails on fields that no entry has, so this can't be undefined
+    tags: meta?.tags ?? bundle?.bundle?.tags ?? [],
     bundleId: bundle?.id || '',
     embeddings: meta?.embeddings?.data,
     isArchived: false,
@@ -64,10 +77,6 @@ export async function updateFileFromPath(projectDir: string, id: string, bundle?
   if (bundle) {
     if (bundle.bundle?.description && !entry.description) {
       entry.description = bundle.bundle.description ?? '';
-    }
-
-    if (!entry.tags && bundle.bundle?.tags) {
-      entry.tags = bundle.bundle.tags;
     }
 
     if (id === bundle.id) {

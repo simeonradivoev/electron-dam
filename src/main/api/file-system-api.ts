@@ -887,7 +887,7 @@ export default function InitializeFileSystemApi(
       await forAllAssetsInProject(
         store,
         async (node) => {
-          foreachAsync(handlers, (handler) => handler(node));
+          await foreachAsync(handlers, (handler) => handler(node));
           if (abort.aborted) {
             return;
           }

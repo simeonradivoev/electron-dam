@@ -149,6 +149,8 @@ declare global {
     path: string;
     isArchived: boolean;
     tags?: string[];
+    /** Path split into plain words so parts of names like gun_rifleShot can be matched */
+    keywords?: string;
     fileType?: FileType | undefined;
     bundleId?: string;
     embeddings?: number[];

@@ -38,6 +38,7 @@ const SearchSchema: { [K in keyof SearchEntrySchema]: SearchableType | AnySchema
   bundleId: 'string',
   embeddings: 'vector[384]',
   tags: 'string[]',
+  keywords: 'string',
   id: 'string',
   isArchived: 'boolean',
   isVirtual: 'boolean',
@@ -51,6 +52,16 @@ export interface IndexSchema {
 
 let db: ReturnType<typeof create<typeof SearchSchema>>;
 const indexName = 'orama-index';
+/** Bump when the schema or indexed contents change so that cached indexes get rebuilt */
+const indexVersion = 2;
+
+function getIndexPath(store: ElectronStore<StoreSchema>, hash: number) {
+  return path.join(
+    getProjectDir(store) ?? '',
+    '.cache',
+    `searchIndex-v${indexVersion}-${hash}.json`,
+  );
+}
 
 export async function initialize() {
   await createDatabase();
@@ -74,7 +85,7 @@ async function clearOldIndexes(store: ElectronStore<StoreSchema>) {
 }
 
 export async function loadIndex(store: ElectronStore<StoreSchema>, hash: number) {
-  const cacheFilePath = path.join(getProjectDir(store) ?? '', '.cache', `searchIndex${hash}.json`);
+  const cacheFilePath = getIndexPath(store, hash);
   if (existsSync(cacheFilePath)) {
     let jsonString = '';
     const readStream = createReadStream(cacheFilePath);
@@ -91,7 +102,7 @@ export async function loadIndex(store: ElectronStore<StoreSchema>, hash: number)
 }
 
 export async function persistIndex(store: ElectronStore<StoreSchema>, hash: number) {
-  const cacheFilePath = path.join(getProjectDir(store) ?? '', '.cache', `searchIndex${hash}.json`);
+  const cacheFilePath = getIndexPath(store, hash);
 
   if (existsSync(cacheFilePath)) {
     return false;
@@ -139,29 +150,52 @@ export async function index(entry: SearchEntrySchema) {
   }
 }
 
+export function getEntry(id: string): SearchEntrySchema | undefined {
+  return getByID(db, id) as unknown as SearchEntrySchema | undefined;
+}
+
+export function getAllEntries(): SearchEntrySchema[] {
+  return Object.values(db.documentsStore.getAll(db.data.docs)) as unknown as SearchEntrySchema[];
+}
+
+/** Null while the embedding model is loading or if it is unavailable */
+async function generateQueryVector(query: string) {
+  try {
+    return await generate(query);
+  } catch (error) {
+    log.warn('Could not embed search query, falling back to text search', error);
+    return null;
+  }
+}
+
 export async function search(
   store: ElectronStore<StoreSchema>,
   query: string,
   typeFilter: FileType[],
   page: number,
+  limit: number = getSetting(store, 'searchResultsPerPage'),
 ): Promise<Results<SearchEntrySchema>> {
   if (!db) {
     throw new Error('Orama DB not initialized');
   }
 
+  if (isEmpty()) {
+    return { hits: [], count: 0, elapsed: { raw: 0, formatted: '0ms' } };
+  }
+
   // Generate embedding for the query
-  const vector = await generate(query);
-  const limit = getSetting(store, 'searchResultsPerPage');
+  const vector = await generateQueryVector(query);
 
   const options: SearchParams<any, SearchEntrySchema> = {
     term: query,
-    mode: 'hybrid',
-    properties: ['path', 'fileType', 'tags', 'description'],
-    vector: {
-      value: vector,
-      property: 'embeddings',
-    },
-    similarity: 0.8, // Adjust as needed
+    properties: ['path', 'keywords', 'fileType', 'tags', 'description'],
+    ...(vector
+      ? {
+          mode: 'hybrid',
+          vector: { value: vector, property: 'embeddings' },
+          similarity: 0.8, // Adjust as needed
+        }
+      : { mode: 'fulltext' }),
     limit,
     offset: limit * page,
   };
