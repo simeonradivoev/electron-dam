@@ -20,7 +20,7 @@ import {
 } from '../../shared/constants';
 import { decodeAudioFile, mixToMono, resample } from '../audio';
 import { addTask } from '../managers/task-manager';
-import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync } from '../util';
+import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync, mkdirs } from '../util';
 import { checkMetadataIssues, findBundleInfoForFile } from './bundles-api';
 import { trackThumbnail } from './cache/thumbnail-cache';
 import {
@@ -292,6 +292,8 @@ export default async function InitializeGenerateMetadataApi(
     const previewPath = await GetAbsoluteThumbnailPathForFile(
       FilePath.fromStore(store, normalize(localPath)),
     );
+    // Nothing else may have made a thumbnail in this project yet
+    mkdirs(previewPath.with(path.dirname(previewPath.path)));
     const previewStats = await sharp(dataUrlToBuffer(data))
       .resize({ width: 256, height: 256, withoutEnlargement: true })
       .toFile(path.join(previewPath.projectDir, previewPath.path));
