@@ -1,18 +1,22 @@
 import ElectronStore from 'electron-store';
-import { MainIpcGetter, StoreSchema } from 'shared/constants';
+import { LoginProvider, MainIpcGetter, StoreSchema } from 'shared/constants';
+import InstallFabImporter from './bundles/fab-importer';
 import InstallHumbleImporter from './bundles/humble-importer';
+import InstallUnityImporter from './bundles/unity-importer';
 
 export default function InitializeAccounts(
   store: ElectronStore<StoreSchema>,
   database: Loki,
   api: MainIpcGetter,
 ) {
-  const importers = {
+  const importers: Record<LoginProvider, BundleImporter> = {
     humble: InstallHumbleImporter(store, database),
+    fab: InstallFabImporter(store, database),
+    unity: InstallUnityImporter(store, database),
   };
 
   api.checkLogin = async (provider) => importers[provider].isLoggedIn();
-  api.logout = async (provider) => {};
+  api.logout = async (provider) => importers[provider].logout();
   api.login = async (provider) => importers[provider].login();
 
   return importers;

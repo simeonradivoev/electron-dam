@@ -20,6 +20,7 @@ import { Key, useMemo, useRef, useState } from 'react';
 import { SiHumblebundle, SiItchdotio } from 'react-icons/si';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from 'renderer/contexts/AppContext';
+import { ProviderIcons } from 'renderer/scripts/bundles';
 import { QueryKeys } from 'renderer/scripts/utils';
 import { LoginProvider } from 'shared/constants';
 import Bundle from './Bundle';
@@ -34,7 +35,8 @@ function BundlesGrid() {
   const importMutation = useMutation({
     mutationKey: ['import'],
     mutationFn: (provider: LoginProvider) => window.api.importBundles(provider),
-    onSuccess: (data, vars, result, context) => {
+    // Also after errors, some bundles could have been imported by then
+    onSettled: (data, error, vars, result, context) => {
       context.client.invalidateQueries({ queryKey: [QueryKeys.bundles, projectDirectory] });
     },
   });
@@ -167,6 +169,16 @@ function BundlesGrid() {
                   icon={<SiHumblebundle />}
                   text="Humble Bundles"
                   onClick={() => importMutation.mutate(LoginProvider.Humble)}
+                />
+                <MenuItem
+                  icon={ProviderIcons.fab}
+                  text="Fab"
+                  onClick={() => importMutation.mutate(LoginProvider.Fab)}
+                />
+                <MenuItem
+                  icon={ProviderIcons.unity}
+                  text="Unity Asset Store"
+                  onClick={() => importMutation.mutate(LoginProvider.Unity)}
                 />
                 <MenuItem
                   icon={<SiItchdotio />}

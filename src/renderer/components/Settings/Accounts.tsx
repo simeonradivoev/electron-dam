@@ -2,52 +2,48 @@ import { Button, ButtonGroup, FormGroup, Spinner, SpinnerSize } from '@blueprint
 import { Tag } from '@blueprintjs/icons';
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query';
 import React from 'react';
-import { SiHumblebundle } from 'react-icons/si';
+import { ProviderIcons } from 'renderer/scripts/bundles';
 import { LoginProvider } from 'shared/constants';
 
-function AccountField({
-  type,
-  icon,
-  title,
-}: {
-  type: LoginProvider;
-  icon: JSX.Element;
-  title: string;
-}) {
+function AccountField({ type, title }: { type: LoginProvider; title: string }) {
   const isLoggingIn = useIsMutating({ mutationKey: ['login', type] }) > 0;
   const isLoggingOut = useIsMutating({ mutationKey: ['logout', type] }) > 0;
 
-  const humbleLoggedIn = useQuery({
+  const loggedIn = useQuery({
     queryKey: ['loggedIn', type],
     queryFn: () => window.api.checkLogin(type),
   });
 
   const loginMutation = useMutation({
-    mutationKey: ['login', 'humble'],
+    mutationKey: ['login', type],
     mutationFn: () => window.api.login(type),
+    onSettled: (d, e, v, r, context) =>
+      context.client.invalidateQueries({ queryKey: ['loggedIn', type] }),
   });
 
   const logoutMutation = useMutation({
-    mutationKey: ['logout', 'humble'],
+    mutationKey: ['logout', type],
     mutationFn: () => window.api.logout(type),
+    onSettled: (d, e, v, r, context) =>
+      context.client.invalidateQueries({ queryKey: ['loggedIn', type] }),
   });
 
-  const loginStatus = humbleLoggedIn.data === true ? 'Logged In' : 'Unknown';
+  const loginStatus = loggedIn.data === true ? 'Logged In' : 'Unknown';
 
   return (
     <FormGroup
       label={
         <>
-          {icon} {title}
+          {ProviderIcons[type]} {title}
         </>
       }
     >
       <ButtonGroup>
         <Button
           variant="minimal"
-          icon={!humbleLoggedIn.isFetching && humbleLoggedIn.data === true ? 'tick' : undefined}
+          icon={!loggedIn.isFetching && loggedIn.data === true ? 'tick' : undefined}
         >
-          {humbleLoggedIn.isPending || humbleLoggedIn.isFetching ? (
+          {loggedIn.isPending || loggedIn.isFetching ? (
             <Spinner size={SpinnerSize.SMALL} />
           ) : (
             loginStatus
@@ -56,14 +52,14 @@ function AccountField({
         <Button
           icon="log-in"
           intent="primary"
-          disabled={humbleLoggedIn.data === true || humbleLoggedIn.isFetching || isLoggingIn}
+          disabled={loggedIn.data === true || loggedIn.isFetching || isLoggingIn}
           endIcon={loginMutation.isPending && <Spinner size={SpinnerSize.SMALL} />}
           onClick={() => loginMutation.mutate()}
         >
           Login
         </Button>
         <Button
-          disabled={humbleLoggedIn.data !== true || humbleLoggedIn.isFetching || isLoggingOut}
+          disabled={loggedIn.data !== true || loggedIn.isFetching || isLoggingOut}
           intent="danger"
           icon="log-out"
           onClick={() => logoutMutation.mutate()}
@@ -77,6 +73,10 @@ function AccountField({
 
 export default function Accounts() {
   return (
-    <AccountField type={LoginProvider.Humble} title="Humble Bundles" icon={<SiHumblebundle />} />
+    <>
+      <AccountField type={LoginProvider.Humble} title="Humble Bundles" />
+      <AccountField type={LoginProvider.Fab} title="Fab" />
+      <AccountField type={LoginProvider.Unity} title="Unity Asset Store" />
+    </>
   );
 }

@@ -566,6 +566,11 @@ export default function InitializeBundlesApi(
       throw new Error('Could not find the source type of the bundle');
     }
 
+    const { getDownload } = importers[virtualBundle.sourceType];
+    if (!getDownload) {
+      throw new Error(`Bundles from ${virtualBundle.sourceType} can't be downloaded`);
+    }
+
     const projectDir = getProjectDir(store);
     if (!projectDir) {
       throw new Error('Project Directory Not Set');
@@ -582,7 +587,7 @@ export default function InitializeBundlesApi(
     return addTask(
       'Downloading Bundle',
       async (abort, progress) => {
-        const downloadRaw = await importers[virtualBundle.sourceType!].getDownload(virtualBundle);
+        const downloadRaw = await getDownload(virtualBundle);
         const downloadURL = new URL(downloadRaw);
         if (!downloadURL.pathname.toLocaleLowerCase().endsWith(zipDelimiter)) {
           throw new Error(

@@ -215,7 +215,9 @@ declare global {
     import: (abort?: AbortSignal, progress?: ProgressReporter) => Promise<void>;
     isLoggedIn: () => Promise<boolean>;
     login: () => Promise<void>;
-    getDownload: (bunde: VirtualBundle) => Promise<string>;
+    logout: () => Promise<void>;
+    // Only for providers in downloadableProviders
+    getDownload?: (bundle: VirtualBundle) => Promise<string>;
   }
 
   type MatchingKeys<Source, Value> = {

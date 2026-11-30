@@ -128,6 +128,7 @@ export async function InitializeDatabaseCallbacks(store: Store<StoreSchema>, db:
       isVirtual: true,
       bundle: obj,
       name: obj.name,
+      previewUrl: obj.previewUrl,
       date: obj.date,
     });
     log.log(`Updated Search Index for ${obj.id}  (${obj.name})`);
@@ -138,6 +139,7 @@ export async function InitializeDatabaseCallbacks(store: Store<StoreSchema>, db:
       isVirtual: true,
       bundle: obj,
       name: obj.name,
+      previewUrl: obj.previewUrl,
       date: obj.date,
     });
     log.log(`Updated Search Index for ${obj.id} (${obj.name})`);

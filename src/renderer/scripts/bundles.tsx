@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { SiHumblebundle } from 'react-icons/si';
+import { SiEpicgames, SiHumblebundle, SiUnity } from 'react-icons/si';
 import { LoginProvider } from 'shared/constants';
 
 export const ProviderIcons: Record<LoginProvider, JSX.Element | undefined> = {
   humble: <SiHumblebundle />,
+  fab: <SiEpicgames />,
+  unity: <SiUnity />,
 };
 
 const RegisterBundleMethods = (): {

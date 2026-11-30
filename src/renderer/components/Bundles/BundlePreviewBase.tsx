@@ -20,6 +20,7 @@ import rehypeRaw from 'rehype-raw';
 import { ProviderIcons } from 'renderer/scripts/bundles';
 import { ShowAppToaster } from 'renderer/scripts/toaster';
 import { Help, highlighter, QueryKeys } from 'renderer/scripts/utils';
+import { downloadableProviders } from 'shared/constants';
 import BundleFileEntry from './BundleFileEntry';
 
 type PropsTop = {
@@ -70,6 +71,9 @@ const BundleTop = forwardRef<HTMLDivElement, PropsTop>(
         });
       },
     });
+
+    const canDownload =
+      info?.isVirtual && !!bundle?.sourceType && downloadableProviders.has(bundle.sourceType);
 
     let sourceUrl: URL | undefined;
     try {
@@ -154,7 +158,7 @@ const BundleTop = forwardRef<HTMLDivElement, PropsTop>(
             ) : (
               <></>
             )}
-            {info?.isVirtual && bundle?.sourceType && (
+            {canDownload && (
               <Popover
                 minimal
                 position="bottom-right"
@@ -183,7 +187,11 @@ const BundleTop = forwardRef<HTMLDivElement, PropsTop>(
                   </Menu>
                 }
               >
-                <Button icon={ProviderIcons[bundle.sourceType]} intent="primary" endIcon="download">
+                <Button
+                  icon={ProviderIcons[bundle.sourceType!]}
+                  intent="primary"
+                  endIcon="download"
+                >
                   Download
                 </Button>
               </Popover>

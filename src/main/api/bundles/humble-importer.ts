@@ -1,6 +1,6 @@
 /* eslint-disable no-await-in-loop */
 import { uuid } from '@tanstack/react-form';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, session } from 'electron';
 import ElectronStore from 'electron-store';
 import { foreachAsync } from 'main/util';
 import { HUMBLE_PARTITION, LoginProvider, StoreSchema } from 'shared/constants';
@@ -224,6 +224,7 @@ export default function InstallHumbleImporter(store: ElectronStore<StoreSchema>,
         });
       });
     },
+    logout: () => session.fromPartition(HUMBLE_PARTITION).clearStorageData(),
     getDownload: async (bundle: VirtualBundle) => {
       if (!bundle.sourceId) {
         throw new Error(`Bundle ${bundle.name} has no source ID`);

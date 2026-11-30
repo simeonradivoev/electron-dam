@@ -51,7 +51,12 @@ export enum TextFormat {
 
 export enum LoginProvider {
   Humble = 'humble',
+  Fab = 'fab',
+  Unity = 'unity',
 }
+
+// Providers whose bundles can be downloaded from inside the app
+export const downloadableProviders: ReadonlySet<LoginProvider> = new Set([LoginProvider.Humble]);
 
 export const zipDelimiter = `.zip`;
 
@@ -365,6 +370,8 @@ export const StoreSchemaZod = z
   );
 
 export const HUMBLE_PARTITION = 'persist:humble';
+export const FAB_PARTITION = 'persist:fab';
+export const UNITY_PARTITION = 'persist:unity';
 
 export const AnyMetadataChanges = z.object({
   name: z.string().optional(),
