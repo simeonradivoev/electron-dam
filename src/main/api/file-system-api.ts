@@ -1,10 +1,17 @@
 import { Dirent, existsSync, ObjectEncodingOptions, Stats } from 'fs';
-import { readdir, lstat, readFile, rm, writeFile, opendir, stat } from 'fs/promises';
+import { readdir, lstat, opendir, stat } from 'fs/promises';
 import path, { basename, dirname, extname, normalize } from 'path';
 import { watch } from 'chokidar';
 import { app, shell } from 'electron';
 import log from 'electron-log/main';
 import Store from 'electron-store';
+import { assetFormat, bundleFormat } from 'main/storage/formats';
+import {
+  NewerFileError,
+  readStoredFile,
+  StoredFileError,
+  writeStoredFile,
+} from 'main/storage/json-file';
 import StreamZip from 'node-stream-zip';
 // This IS built-in to Node.js
 import {
@@ -181,11 +188,15 @@ export async function getMetaId(filePath: FilePath, fileStats?: Stats) {
   return filePath.with(`${filePath.path}.${MetaFileExtension}`);
 }
 
+function getMetaFormat(metaPath: FilePath) {
+  return metaPath.path.endsWith(BundleMetaFile) ? bundleFormat : assetFormat;
+}
+
+/** Metadata that can't be read is logged and returned as null, so never write the result back */
 export async function getMetadata(
   filePath: FilePath,
   fileStat?: Stats,
 ): Promise<AnyMetadata | null> {
-  let existingMeta: AnyMetadata | undefined;
   let stats = fileStat;
   try {
     stats = await pathStat(filePath);
@@ -193,18 +204,34 @@ export async function getMetadata(
     return null;
   }
   const metaPath = await getMetaId(filePath, stats);
-  if (existsSync(metaPath.absolute)) {
-    try {
-      const metaBuffer = await readFile(metaPath.absolute, 'utf8');
-      existingMeta = JSON.parse(metaBuffer.toString());
-    } catch {
-      /* empty */
-    }
+  try {
+    return await readStoredFile(metaPath.absolute, getMetaFormat(metaPath));
+  } catch (error) {
+    log.error('Could not read metadata', error);
+    return null;
   }
-
-  return existingMeta ?? null;
 }
 
+/** Writes a whole metadata file. Use {@link operateOnMetadata} to change an existing one. */
+export async function writeMetadata(metaPath: FilePath, metadata: AnyMetadata) {
+  await writeStoredFile(metaPath.absolute, getMetaFormat(metaPath), metadata);
+}
+
+/** For bulk operations, where one file that can't be changed shouldn't stop the others */
+export async function skipUnwritable(operation: () => Promise<unknown>) {
+  try {
+    await operation();
+  } catch (error) {
+    if (!(error instanceof StoredFileError)) {
+      throw error;
+    }
+    log.error(error);
+  }
+}
+
+/**
+ * @throws StoredFileError if there is metadata that's damaged or from a newer version of the app
+ */
 export async function operateOnMetadata(
   filePath: FilePath,
   op: (meta: AnyMetadata) => Promise<boolean>,
@@ -215,16 +242,21 @@ export async function operateOnMetadata(
   } catch {
     return {};
   }
-  let existingMeta = await getMetadata(filePath);
-  const hadExisting = !!existingMeta;
+  const metaPath = await getMetaId(filePath, fileStat);
+  const format = getMetaFormat(metaPath);
+  const storedMeta = await readStoredFile(metaPath.absolute, format);
+  const hadExisting = !!storedMeta;
+  const existingMeta: AnyMetadata = storedMeta ?? {};
+  // Checked up front, as working out the change can be expensive
+  if (format.isNewer(existingMeta)) {
+    throw new NewerFileError(metaPath.absolute);
+  }
 
-  existingMeta ??= {};
   if (await op(existingMeta)) {
     if (!hadExisting && fileStat.isDirectory()) {
       throw new Error('Cannot create metadata for bundle');
     }
-    const metaPath = await getMetaId(filePath, fileStat);
-    await writeFile(metaPath.absolute, JSON.stringify(existingMeta));
+    await writeMetadata(metaPath, existingMeta);
   }
 
   return existingMeta;
@@ -637,7 +669,7 @@ async function getChildrenPaths(filePath: FilePath): Promise<string[]> {
     return dirs
       .filter((d) => {
         const childExt = extname(d.name).toLowerCase();
-        if (d.isFile() && (!supportedTypes.has(childExt) || ignoredFilesMatch(d.name))) {
+        if (ignoredFilesMatch(d.name) || (d.isFile() && !supportedTypes.has(childExt))) {
           return false;
         }
         return true;
@@ -821,14 +853,16 @@ export default function InitializeFileSystemApi(
     await forAllAssetsIn(
       filePath,
       async (node) => {
-        await operateOnMetadata(filePath.with(node.path), async (meta) => {
-          if (meta.tags) {
-            meta.tags = [];
-            return true;
-          }
+        await skipUnwritable(() =>
+          operateOnMetadata(filePath.with(node.path), async (meta) => {
+            if (meta.tags) {
+              meta.tags = [];
+              return true;
+            }
 
-          return false;
-        });
+            return false;
+          }),
+        );
       },
       true,
     );

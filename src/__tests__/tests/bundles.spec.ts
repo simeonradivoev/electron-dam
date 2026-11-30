@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'fs';
+import { cpSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { test, expect, _electron as electron, Page, ElectronApplication } from '@playwright/test';
@@ -24,13 +24,21 @@ const mainPath = path.join(
 test.describe.serial(() => {
   let page: Page;
   let electronApp: ElectronApplication;
-  const userDataDir = mkdtempSync(path.join(tmpdir(), 'electron-dam-test-'));
+  const tempDir = mkdtempSync(path.join(tmpdir(), 'electron-dam-test-'));
+  const userDataDir = path.join(tempDir, 'user');
+  // The app saves to the project, so never open the tracked one
+  const projectDir = path.join(tempDir, 'project');
   test.beforeAll('Setup', async () => {
+    const assets = path.join(__dirname, '..', 'assets');
+    cpSync(assets, projectDir, {
+      recursive: true,
+      filter: (source) => path.basename(source) !== '.cache',
+    });
     electronApp = await electron.launch({
       // Keep store sessions of the real app out of the tests
       args: [mainPath, `--user-data-dir=${userDataDir}`],
       env: {
-        DAM_PROJECT_DIR: path.join(__dirname, '..', 'assets'),
+        DAM_PROJECT_DIR: projectDir,
         NODE_ENV: 'development',
         START_MINIMIZED: 'true',
       },
@@ -42,13 +50,11 @@ test.describe.serial(() => {
 
   test.afterAll(async () => {
     await electronApp.close();
-    rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   test('Loaded Project Dir', async () => {
-    expect(await ipcMainApiInvokeHandler(electronApp, 'getProjectDirectory')).toBe(
-      path.join(__dirname, '..', 'assets'),
-    );
+    expect(await ipcMainApiInvokeHandler(electronApp, 'getProjectDirectory')).toBe(projectDir);
   });
 
   test('Check Bundles Load', async () => {

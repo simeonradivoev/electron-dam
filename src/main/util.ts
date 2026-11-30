@@ -26,6 +26,7 @@ export const ignoredFilesMatch = picomatch(
   [
     '**/Readme.md',
     '.cache',
+    '.dam-backup',
     `**/*.${MetaFileExtension}`,
     `**/*.${BundleMetaFile}`,
     ...previewTypes.map((t) => `**/Preview${t}`),

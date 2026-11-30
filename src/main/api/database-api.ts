@@ -1,14 +1,14 @@
 import { existsSync } from 'fs';
 import path from 'path';
-import { BrowserWindow } from 'electron';
+import { dialog } from 'electron';
 import log from 'electron-log/main';
 import Store from 'electron-store';
 import Loki from 'lokijs';
 import { addTask } from 'main/managers/task-manager';
-import { satisfies } from 'semver';
-import { memoryStorage, Umzug } from 'umzug';
+import { bundleFormat } from 'main/storage/formats';
+import { migrateProject } from 'main/storage/project-migrations';
 import { MainIpcCallbacks, MainIpcGetter, StoreSchema } from '../../shared/constants';
-import migrations, { MigrationContext } from '../migrations/migrations';
+import migrations from '../migrations/migrations';
 import { appVersion, getProjectDir, registerMainHandlers, unregisterMainHandlers } from '../util';
 import InitializeAccounts from './accounts';
 import InitializeBundlesApi from './bundles-api';
@@ -21,19 +21,34 @@ import { projectEvents } from './project-api';
 import { InitializeSearchApi } from './search/serach-api';
 import { InitializeSoundApi } from './search/sound-api';
 
-export function LoadDatabaseExact(
+async function runMigrations(database: Loki, projectDir: string) {
+  await addTask(
+    'Updating Project',
+    (signal, progress) =>
+      migrateProject({
+        db: database,
+        projectDir,
+        migrations,
+        bundleFormat,
+        signal,
+        progress,
+        log: (message, ...details) => log.log(message, ...details),
+      }),
+    { blocking: true, silent: true, icon: 'git-merge' },
+  );
+}
+
+function LoadDatabaseExact(
   apiCallbacks: MainIpcCallbacks,
   store: Store<StoreSchema>,
   directory: string,
 ): Promise<Loki> {
   const database: Loki = new Loki(path.join(directory, 'dam-database.db'), {
-    autosave: true,
+    // Enabled once the project is migrated, so that a failed migration is never saved
+    autosave: false,
     serializationMethod: 'pretty',
     persistenceMethod: 'fs',
     autosaveInterval: 4000,
-    autosaveCallback: () => {
-      log.log('autosaved db');
-    },
   });
 
   projectEvents.once('projectChange', () => {
@@ -47,37 +62,19 @@ export function LoadDatabaseExact(
         return;
       }
 
-      const api = {} as MainIpcGetter;
-      let migrationsToRun = migrations
-        .filter((m: any) => m.since && appVersion && satisfies(database.name ?? '0.0.0', m.since))
-        .map((m: any) => m.name);
-      if (migrationsToRun.length > 0) {
-        await addTask(
-          `Migration From ${database.name ?? '0.0.0'} to ${appVersion}`,
-          async (abort, progress) => {
-            // Migration
-            const umzug = new Umzug<MigrationContext>({
-              migrations,
-              context: { db: database, store, dryRun: true, progress },
-              logger: log,
-              storage: memoryStorage(),
-            });
-
-            migrationsToRun = [];
-            let progressAmount = 0;
-            const migrationsSub = umzug.on('migrated', () => {
-              progress((progressAmount += 1 / migrationsToRun.length));
-            });
-            await umzug.up({ migrations: migrationsToRun });
-            migrationsSub();
-          },
-          { blocking: true, icon: 'git-merge' },
-        );
-
-        database.name = appVersion;
-        database.saveDatabase();
+      try {
+        await runMigrations(database, directory);
+      } catch (migrationError) {
+        database.close();
+        reject(migrationError);
+        return;
       }
+      database.autosaveEnable(undefined, () => {
+        log.log('autosaved db');
+      });
 
+      const api = {} as MainIpcGetter;
+      // Not saved by itself, this only says which version had the project open last
       database.name = appVersion;
       const databaseAbortController = new AbortController();
       const mcp = openMcpProject(directory);
@@ -139,6 +136,29 @@ export function LoadDatabaseExact(
   });
 }
 
+/** Opens a project, or tells the user why it can't be and leaves it as it is */
+export async function OpenProject(
+  apiCallbacks: MainIpcCallbacks,
+  store: Store<StoreSchema>,
+  directory: string,
+): Promise<Loki | undefined> {
+  try {
+    return await LoadDatabaseExact(apiCallbacks, store, directory);
+  } catch (error) {
+    log.error(`Could not open project ${directory}`, error);
+    // Not awaited, the window has to open for the user to be able to choose another project
+    dialog
+      .showMessageBox({
+        type: 'error',
+        title: 'Could Not Open Project',
+        message: `Could not open ${directory}`,
+        detail: error instanceof Error ? error.message : String(error),
+      })
+      .catch((e) => log.error(e));
+    return undefined;
+  }
+}
+
 export async function LoadDatabase(
   apiCallbacks: MainIpcCallbacks,
   store: Store<StoreSchema>,
@@ -146,7 +166,7 @@ export async function LoadDatabase(
   const projectDir = getProjectDir(store);
   if (projectDir) {
     if (existsSync(projectDir)) {
-      return LoadDatabaseExact(apiCallbacks, store, projectDir);
+      return OpenProject(apiCallbacks, store, projectDir);
     }
 
     log.error(`Project at ${projectDir} did not exist`);

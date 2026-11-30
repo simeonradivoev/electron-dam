@@ -27,7 +27,7 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR=src/__tests__/assets` and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `mcp.spec.ts` builds its own temporary project and talks to the MCP server over HTTP. The fixture `dam-database.db` is tracked and gets autosaved by the app, so check `git status` after a run. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` tests `src/main/storage` without the app. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
@@ -61,7 +61,8 @@ src/
       generate-metadata-api.ts  tags/descriptions through transformers.js or Ollama
       import-metadata-api.ts    metadata scraped from URLs (puppeteer, cheerio, Ollama)
     managers/task-manager.ts    task queue with progress and cancellation
-    migrations/           Umzug migrations, discovered with require.context
+    storage/              versioned formats, atomic JSON files, migration runner; no Electron imports
+    migrations/           project migrations, discovered with require.context
   renderer/
     index.tsx             hash router, QueryClient, IndexedDB
     App.tsx, App.scss     shell and all styles
@@ -107,9 +108,10 @@ Data lives beside the user's assets in readable formats, by design:
 | Zip bundle                                                  | `<name>.zip.bundle.json` next to the zip                     |
 | Virtual bundles (no local files)                            | `bundles` collection in `<project>/dam-database.db` (LokiJS) |
 | Thumbnails, search index and sound index                    | `<project>/.cache/`                                          |
+| Copies of what migrations changed                           | `<project>/.dam-backup/<time>/**/*.bak`                      |
 | App settings                                                | electron-store, validated by `StoreSchemaZod`                |
 
-- Read and write metadata through `getMetadata` / `operateOnMetadata`; `getMetaId` picks the right file. The `operateOnMetadata` callback returns `true` to save. It throws when asked to create metadata for a folder that isn't a bundle yet.
+- Read and write metadata through `getMetadata` / `operateOnMetadata`; `getMetaId` picks the right file. `getMetadata` returns `null` for damaged files, so never write its result back. The `operateOnMetadata` callback returns `true` to save. It throws when asked to create metadata for a folder that isn't a bundle yet.
 - A bundle's `id` is its project-relative path, or a UUID for virtual bundles. Check `isVirtual` before treating an id as a path.
 
 ### Paths
@@ -153,12 +155,52 @@ Run long work with `addTask(label, (signal, progress) => ..., options)`. Honour 
 - Server state lives in React Query; reuse `QueryKeys` from `renderer/scripts/utils.ts` and invalidate after mutations. UI state is in `useApp()` or local/session storage.
 - UI is Blueprint v6 (`bp6-` classes). Forms use TanStack Form, long lists TanStack Virtual, the explorer tree Headless Tree. 3D preview uses threepipe, audio wavesurfer.js, video video.js.
 
+## Library compatibility
+
+**Changes must not break existing libraries.** Users' projects hold work that can't be regenerated (tags, descriptions, bundles), written by any earlier release. Opening one with new code must not lose, corrupt or hide that data.
+
+This covers everything in "Data on disk", bundle ids, and the settings store.
+
+- **Prefer changes that need no migration.** Add optional fields and treat missing ones as normal. Don't rename, remove, retype or change the meaning of a stored field, file name or id without a migration. Keep unknown fields when rewriting a file.
+- **Caches are rebuilt, not migrated.** `.cache/` and derived metadata (embeddings, peaks) only need to be invalidated, e.g. by bumping `indexVersion`. Never treat user-entered or imported data as derived. A rebuild must stay usable on a library of tens of thousands of files.
+- **Settings need defaults.** The whole store is parsed with `StoreSchemaZod` when read, so a new required key without a default, or a narrowed schema, breaks startup for existing users.
+- **Otherwise write a migration**, shipped in the same change as the new format.
+
+### Migrations
+
+`src/main/storage` holds the migration system. It doesn't import Electron, so tests can use it directly. Pick by what changes:
+
+| Change                                                     | How                                                                              |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Fields of `.dam` or bundle metadata, incl. virtual bundles | Append a step to `assetFormat` / `bundleFormat` in `formats.ts`                  |
+| Database contents, moved or renamed files, several files   | `src/main/migrations/NN-name.ts` exporting `isNeeded` and `up`                   |
+| Settings                                                   | Append a step to `settingsFormat`                                                |
+| Caches                                                     | Bump their version (`indexVersion` in `Orama.ts`, `VERSION` in `sound-index.ts`) |
+
+- Files carry their own version in `formatVersion`, as they get copied between projects. None means the first format. They're upgraded in memory when read and saved with the next write, so opening a project doesn't rewrite it. Steps get one object, must be pure and keep unknown fields.
+- Project migrations run when a project is opened. The ids of applied ones are in the `migrations` collection, saved after each one. `database.name` says nothing about what ran: older versions set it without migrating. The database isn't saved if a migration throws, and is backed up to `.dam-backup` if `isNeeded`.
+- Projects and files of newer versions are never written. A project that can't be migrated isn't opened, and the user is told why.
+- Read and write stored JSON only through `getMetadata` / `operateOnMetadata` / `writeMetadata` (or `readStoredFile` / `writeStoredFile`). They write atomically and throw `StoredFileError` instead of overwriting damaged or newer files. Wrap each file in `skipUnwritable` in bulk operations.
+
+A migration must:
+
+- Be safe to run twice and to resume after a crash or cancel part way. Await every write.
+- Call `context.backup` before changing a file. On unreadable data, leave the file untouched, log it and continue.
+- Never replace newer data with older data. Fill in what's missing, and keep what can't be migrated.
+- Cover every place the data lives: files, folders, zip and virtual bundles.
+- Report progress, honour the signal, and throw if it can't finish.
+- Never be edited, renamed or removed once released; add a new one instead.
+
+Each migration needs a test in `migrations.spec.ts`, run through the real project load, that starts from a project in the old format in a temporary folder. Check the migrated data, that unrelated data is unchanged, that a second run changes nothing, and that interrupted and corrupt input is handled. Keep the tests of old formats. For format changes that don't need a migration, test that old data still loads.
+
+Also try it on a copy of a real library, never on the original. A change to stored data isn't done until these pass; say so if one couldn't be run.
+
 ## Common changes
 
 - **New setting:** add an entry to `Options` in `constants.ts`. The store schema and validators derive from it; read it in main with `getSetting(store, key)`. `localType` settings live in the renderer's storage instead.
 - **New file format:** add it to the format enum in `constants.ts`, then check the renderer's `loader.tsx`, `FileInfoPanel` and icon maps, and for 3D the threepipe loader.
 - **New bundle importer:** add to `LoginProvider`, implement `BundleImporter` in `api/bundles/`, register it in `accounts.ts`, and add a `ProviderIcons` entry.
-- **New migration:** add `NN-name.ts` in `src/main/migrations` exporting `since` (semver range) and `up`.
+- **New migration:** see "Migrations" under "Library compatibility". It needs a test.
 
 ## Gotchas
 

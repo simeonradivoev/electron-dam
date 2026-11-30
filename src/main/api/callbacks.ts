@@ -11,7 +11,7 @@ import {
   StoreSchema,
 } from '../../shared/constants';
 import { findBundleInfoForFile } from './bundles-api';
-import { LoadDatabaseExact } from './database-api';
+import { OpenProject } from './database-api';
 import { fileEvents, pathExistsSync } from './file-system-api';
 import { projectEvents } from './project-api';
 import { removeIndex, updateFileEmbeddings, updateFileFromPath } from './search/serach-api';
@@ -22,7 +22,7 @@ import { removeIndex, updateFileEmbeddings, updateFileFromPath } from './search/
  */
 export default function InitializeCallbacks(store: Store<StoreSchema>, api: MainIpcCallbacks) {
   projectEvents.on('projectChange', async (directoryPath) => {
-    await LoadDatabaseExact(api, store, directoryPath);
+    await OpenProject(api, store, directoryPath);
   });
 
   fileEvents.on('file-added', async (addedFilePath) => {

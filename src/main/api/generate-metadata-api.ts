@@ -29,6 +29,7 @@ import {
   getMetadata,
   operateOnMetadata,
   pathExistsSync,
+  skipUnwritable,
 } from './file-system-api';
 import { GetThumbnailPath, GetAbsoluteThumbnailPathForFile } from './protocols';
 import { getSetting } from './settings';
@@ -248,7 +249,9 @@ export default async function InitializeGenerateMetadataApi(
       destinationPath,
       async (node) => {
         if (await assetSelector(node)) {
-          await autoFileMetadata(destinationPath.with(node.path), type, abort);
+          await skipUnwritable(() =>
+            autoFileMetadata(destinationPath.with(node.path), type, abort),
+          );
           progress((progressValue += 1 / assetCount));
         }
       },
@@ -261,14 +264,16 @@ export default async function InitializeGenerateMetadataApi(
     await forAllAssetsIn(
       filePath,
       async (file) => {
-        await operateOnMetadata(filePath.with(file.path), async (meta) => {
-          if (meta.description) {
-            meta.description = undefined;
-            return true;
-          }
+        await skipUnwritable(() =>
+          operateOnMetadata(filePath.with(file.path), async (meta) => {
+            if (meta.description) {
+              meta.description = undefined;
+              return true;
+            }
 
-          return false;
-        });
+            return false;
+          }),
+        );
       },
       true,
     );

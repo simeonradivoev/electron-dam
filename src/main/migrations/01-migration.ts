@@ -1,59 +1,94 @@
+/* eslint-disable no-await-in-loop */
 import { existsSync } from 'fs';
-import { stat } from 'fs/promises';
 import path, { normalize } from 'path';
-import log from 'electron-log/main';
-import { operateOnMetadata } from 'main/api/file-system-api';
-import { FilePath, foreachAsync, getProjectDir } from 'main/util';
-import { BundleMetaFile } from 'shared/constants';
-import { MigrationParams } from 'umzug';
-import { MigrationContext } from './migrations';
+import { getMetaId, operateOnMetadata } from 'main/api/file-system-api';
+import { StoredFileError } from 'main/storage/json-file';
+import { getProjectPath, MigrationContext } from 'main/storage/project-migrations';
+import { FilePath } from 'main/util';
 
-export const since = '<1.0.0';
-
-interface Metadata {
-  path: string;
-  tags: string[];
+/** Before 1.0.0 tags were in the database, under an absolute path or the id of a virtual bundle */
+interface TaggedFile {
+  path?: string;
+  tags?: string[];
 }
 
-export async function up({ context }: MigrationParams<MigrationContext>) {
-  const projectDir = getProjectDir(context.store);
-  if (!projectDir) return;
-  const filesCollection = context.db.getCollection<Metadata>('files');
-  if (filesCollection) {
-    const files = filesCollection.find().filter((file) => {
-      if (file.tags.length <= 0 || !file.path) {
-        return false;
-      }
-      const absolutePath = normalize(file.path);
-      if (absolutePath.startsWith(projectDir) && existsSync(absolutePath)) {
-        return true;
-      }
-      return false;
-    });
+function getTaggedFiles(db: Loki) {
+  return (db.getCollection<TaggedFile>('files')?.find() ?? []).filter(
+    (file) => Array.isArray(file.tags) && file.tags.length > 0,
+  );
+}
 
-    await foreachAsync(
-      files,
-      async (file) => {
-        let absolutePath = normalize(file.path);
-        const fileStat = await stat(absolutePath);
-        if (fileStat.isDirectory()) {
-          absolutePath = path.join(absolutePath, BundleMetaFile);
-        }
-        operateOnMetadata(
-          new FilePath(projectDir, absolutePath.substring(projectDir.length + 1)),
-          async (meta) => {
-            const tags = meta.tags ?? [];
-            tags.push(...file.tags.filter((t) => !tags.includes(t)));
-            meta.tags = tags;
-            log.log(`Migrated meta for: ${absolutePath}`);
-            return true;
-          },
-        );
-      },
-      undefined,
-      context.progress,
-    );
+async function migrateFile(
+  file: TaggedFile,
+  { db, projectDir, backup, log }: MigrationContext,
+): Promise<boolean> {
+  if (!file.path) {
+    return false;
   }
 
-  context.db.removeCollection('files');
+  const virtualBundles = db.getCollection<VirtualBundle>('bundles');
+  const virtualBundle = virtualBundles?.findOne({ id: file.path });
+  if (virtualBundle) {
+    if (!virtualBundle.tags) {
+      virtualBundle.tags = [...file.tags!];
+      virtualBundles.update(virtualBundle);
+    }
+    return true;
+  }
+
+  const absolutePath = normalize(file.path);
+  const projectPath = path.isAbsolute(absolutePath)
+    ? getProjectPath(projectDir, absolutePath)
+    : undefined;
+  if (!projectPath || !existsSync(absolutePath)) {
+    return false;
+  }
+
+  const filePath = new FilePath(projectDir, projectPath);
+  const metaPath = await getMetaId(filePath);
+  if (!existsSync(metaPath.absolute) && metaPath.path === filePath.join('bundle.json').path) {
+    // Adding metadata would turn the folder into a bundle
+    return false;
+  }
+
+  await backup(metaPath.absolute);
+  try {
+    await operateOnMetadata(filePath, async (meta) => {
+      // Projects were opened for months without this running, so existing tags are the newer ones.
+      // Adding to them would bring back tags that were removed since.
+      if (meta.tags) {
+        return false;
+      }
+      meta.tags = [...file.tags!];
+      return true;
+    });
+  } catch (error) {
+    if (!(error instanceof StoredFileError)) {
+      throw error;
+    }
+    log('Could not migrate tags', error);
+    return false;
+  }
+  return true;
+}
+
+export function isNeeded({ db }: MigrationContext) {
+  return getTaggedFiles(db).length > 0;
+}
+
+/** Entries that can't be migrated, like files that are gone, are kept in the database */
+export async function up(context: MigrationContext) {
+  const { db, signal, progress, log } = context;
+  const collection = db.getCollection<TaggedFile>('files');
+  const files = getTaggedFiles(db);
+  let migrated = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    signal.throwIfAborted();
+    if (await migrateFile(files[i], context)) {
+      collection.remove(files[i] as TaggedFile & LokiObj);
+      migrated += 1;
+    }
+    progress((i + 1) / files.length);
+  }
+  log(`Migrated the tags of ${migrated} files, kept ${files.length - migrated}`);
 }

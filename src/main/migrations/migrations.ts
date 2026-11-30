@@ -1,36 +1,18 @@
-import Store from 'electron-store';
-import { RunnableMigration } from 'umzug';
-import { StoreSchema } from '../../shared/constants';
-
-interface Migration {
-  since: string;
-}
-
-export interface MigrationContext {
-  db: Loki;
-  store: Store<StoreSchema>;
-  dryRun: boolean;
-  progress: (p: number) => void;
-}
+import { ProjectMigration } from 'main/storage/project-migrations';
 
 const ctx = require.context(
   './', // relative to this file
   false, // no subdirectories
-  /\.ts$/, // only .ts files
+  /\/\d+-[^/]+\.ts$/, // only numbered files
 );
 
-export default ctx
+const migrations: ProjectMigration[] = ctx
   .keys()
-  .filter((k) => !k.endsWith('migrations.ts') && k.startsWith('./'))
+  .filter((key) => key.startsWith('./'))
   .sort()
   .map((key) => {
-    const mod = ctx(key) as RunnableMigration<MigrationContext> & Migration;
-
-    return {
-      name: key.replace('./', ''),
-      path: key,
-      up: mod.up,
-      down: mod.down,
-      since: mod.since,
-    };
+    const { isNeeded, up } = ctx<Omit<ProjectMigration, 'name'>>(key);
+    return { name: key.replace('./', ''), isNeeded, up };
   });
+
+export default migrations;

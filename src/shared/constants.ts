@@ -369,6 +369,8 @@ export type StoreSchema = z.infer<typeof StoreSchemaZod>;
 export const StoreSchemaZod = z
   .object({
     projectDirectory: z.string().default(''),
+    /** Set by settings migrations, has to be here to not be dropped when the store is read */
+    settingsVersion: z.number().optional(),
     mcpToken: z.string().optional(),
     /** Paused means the user stopped it, so it only continues when they start it again */
     soundSearch: z.enum(['off', 'on', 'paused']).default('off'),

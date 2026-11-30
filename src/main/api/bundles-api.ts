@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop */
 import { spawn } from 'child_process';
 import { createWriteStream } from 'fs';
-import { writeFile, readFile, mkdir, rename, stat, rm, copyFile } from 'fs/promises';
+import { readFile, mkdir, rename, stat, rm, copyFile } from 'fs/promises';
 import path, { normalize } from 'path';
 import { pipeline } from 'stream/promises';
 import { dialog, BrowserWindow, shell, Notification, session } from 'electron';
@@ -36,12 +36,14 @@ import {
   forAllAssetsInProject,
   getAllAssetsIn,
   getMetadata,
+  getMetaId,
   isArchive,
   operateOnMetadata,
   pathExistsSync,
   pathReaddir,
   pathStat,
   resolveAssetPath,
+  writeMetadata,
 } from './file-system-api';
 
 interface MetadataIssues {
@@ -78,35 +80,33 @@ export async function loadDirectoryBundle(
 ): Promise<BundleInfo | undefined> {
   const bundlePath = bundleDirectory.join(BundleMetaFile);
   const bundleStat = await pathStat(bundlePath).catch(() => null);
-  if (bundleStat) {
-    const fileData = await readFile(path.join(bundlePath.projectDir, bundlePath.path), 'utf8');
-    const entry: BundleInfo = {
-      id: bundleDirectory.path,
-      bundle: JSON.parse(fileData),
-      isVirtual: false,
-      name: path.basename(bundleDirectory.path),
-      date: bundleStat.birthtime,
-    };
-    return entry;
+  const bundle = bundleStat && (await getMetadata(bundlePath));
+  if (!bundle) {
+    return undefined;
   }
-  return undefined;
+  return {
+    id: bundleDirectory.path,
+    bundle,
+    isVirtual: false,
+    name: path.basename(bundleDirectory.path),
+    date: bundleStat.birthtime,
+  };
 }
 
-export async function loadZipBundle(bundleDirectory: FilePath): Promise<BundleInfo | undefined> {
-  const bundleAbsPath = `${path.join(bundleDirectory.projectDir, bundleDirectory.path)}.${BundleMetaFile}`;
-  const bundleStat = await stat(bundleAbsPath).catch(() => null);
-  if (bundleStat) {
-    const fileData = await readFile(bundleAbsPath, 'utf8');
-    const entry: BundleInfo = {
-      id: bundleDirectory.path,
-      bundle: JSON.parse(fileData),
-      isVirtual: false,
-      name: path.basename(bundleDirectory.path),
-      date: bundleStat.birthtime,
-    };
-    return entry;
+export async function loadZipBundle(bundlePath: FilePath): Promise<BundleInfo | undefined> {
+  const metaPath = bundlePath.with(`${bundlePath.path}.${BundleMetaFile}`);
+  const metaStat = await pathStat(metaPath).catch(() => null);
+  const bundle = metaStat && (await getMetadata(metaPath));
+  if (!bundle) {
+    return undefined;
   }
-  return undefined;
+  return {
+    id: bundlePath.path,
+    bundle,
+    isVirtual: false,
+    name: path.basename(bundlePath.path),
+    date: metaStat.birthtime,
+  };
 }
 
 export async function searchParentBundle(
@@ -122,34 +122,17 @@ export async function searchParentBundle(
 }
 
 async function createBundle(bundlePath: FilePath): Promise<boolean> {
-  const directoryStat = await pathStat(bundlePath);
-  if (directoryStat.isDirectory()) {
-    const bundle: Bundle = {};
-    return writeFile(
-      path.join(bundlePath.projectDir, bundlePath.path, BundleMetaFile),
-      JSON.stringify(bundle),
-    )
-      .catch((err) => {
-        log.error(err);
-        return false;
-      })
-      .then(() => true);
+  const bundleStat = await pathStat(bundlePath);
+  if (!bundleStat.isDirectory() && !(await isArchive(bundlePath, false))) {
+    return false;
   }
 
-  if (bundlePath.path.endsWith('.zip')) {
-    const bundle: Bundle = {};
-    return writeFile(
-      path.join(bundlePath.projectDir, `${bundlePath.path}.${BundleMetaFile}`),
-      JSON.stringify(bundle),
-    )
-      .catch((err) => {
-        log.error(err);
-        return false;
-      })
-      .then(() => true);
+  const metaPath = await getMetaId(bundlePath, bundleStat);
+  // It may come with one already, like when it was extracted from a download
+  if (!pathExistsSync(metaPath)) {
+    await writeMetadata(metaPath, {});
   }
-
-  return false;
+  return true;
 }
 
 export async function findZipPreviewReadable(zipPath: FilePath) {
@@ -343,7 +326,10 @@ export async function convertBundleToLocal(
       const bundle: Bundle = {
         ...virtualBundle,
       };
-      await writeFile(path.join(destinationPath, BundleMetaFile), JSON.stringify(bundle));
+      await writeMetadata(
+        new FilePath(projectDir, path.join(sanitizedBundleName, BundleMetaFile)),
+        bundle,
+      );
 
       // Remove virtual bundle
       virtualBundles.findAndRemove({ id });

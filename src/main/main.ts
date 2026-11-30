@@ -36,6 +36,8 @@ import InitializeTransformersApi from './api/transformers-api';
 import InstallUpdateChecks from './api/updates';
 import InitializeWindowApi from './api/window-api';
 import { InitializeTasks, InitializeTasksApi } from './managers/task-manager';
+import { settingsFormat } from './storage/formats';
+import { migrateSettings } from './storage/settings-migrations';
 import { getAssetPath, registerMainHandlers, resolveHtmlPath } from './util';
 
 log.initialize({ preload: true });
@@ -135,6 +137,7 @@ app
   .whenReady()
   .then(async () => {
     // Initialization
+    await migrateSettings(path.join(app.getPath('userData'), 'config.json'), settingsFormat);
     const store = new Store<StoreSchema>({
       deserialize: (s) => StoreSchemaZod.parse(JSON.parse(s)),
       defaults: StoreSchemaZod.parse({}),
