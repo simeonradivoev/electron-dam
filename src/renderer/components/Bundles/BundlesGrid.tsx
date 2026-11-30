@@ -8,6 +8,7 @@ import {
   Navbar,
   NavbarDivider,
   NavbarGroup,
+  NonIdealState,
   Popover,
   ResizeSensor,
   Spinner,
@@ -16,19 +17,26 @@ import {
 import { keepPreviousData, useIsMutating, useMutation, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { normalize } from 'pathe';
-import { Key, useMemo, useRef, useState } from 'react';
+import { Key, useEffect, useMemo, useRef, useState } from 'react';
 import { SiHumblebundle, SiItchdotio } from 'react-icons/si';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from 'renderer/contexts/AppContext';
+import { BundleFilters, emptyBundleFilters, filterBundles } from 'renderer/scripts/bundle-filters';
 import { ProviderIcons } from 'renderer/scripts/bundles';
 import { QueryKeys } from 'renderer/scripts/utils';
 import { LoginProvider } from 'shared/constants';
+import { useSessionStorage } from 'usehooks-ts';
 import Bundle from './Bundle';
+import { BundleFilterMenu, BundleFilterSummary } from './BundleFilterMenu';
 
 function BundlesGrid() {
   const { projectDirectory } = useApp();
-  const [filter, setFilter] = useState('');
-  const [selectedBundles, setSelectedBundles] = useState<string[]>([]);
+  // Kept for the session so opening a bundle and returning doesn't lose them
+  const [filters, setFilters] = useSessionStorage<BundleFilters>(
+    `bundle-filters-${projectDirectory ?? ''}`,
+    emptyBundleFilters,
+  );
+  const [selection, setSelectedBundles] = useState<string[]>([]);
   const parentRef = useRef<HTMLDivElement>(null);
   const [parentWidth, setParentWidth] = useState<number | undefined>(undefined);
   const isImporting = useIsMutating({ mutationKey: ['import'] }) > 0;
@@ -42,7 +50,7 @@ function BundlesGrid() {
   });
 
   const {
-    data: bundles,
+    data: allBundles,
     refetch: refetchBundles,
     isFetching: isFetchingBundles,
   } = useQuery<BundleInfo[], undefined, BundleInfo[]>({
@@ -54,6 +62,20 @@ function BundlesGrid() {
       return window.api.getBundles();
     },
   });
+  const bundles = useMemo(
+    () => allBundles && filterBundles(allBundles, filters),
+    [allBundles, filters],
+  );
+  // Bundles hidden by the filters must not be affected by mass actions
+  const selectedBundles = useMemo(() => {
+    const visible = new Set(bundles?.map((b) => b.id));
+    return selection.filter((id) => visible.has(id));
+  }, [bundles, selection]);
+  const isFiltering =
+    filters.text.trim() !== '' ||
+    filters.kinds.length > 0 ||
+    filters.sources.length > 0 ||
+    filters.tags.length > 0;
   const navigate = useNavigate();
   const lastSelectedRef = useRef<string | null>(null);
 
@@ -112,10 +134,7 @@ function BundlesGrid() {
     refetchBundles();
   };
 
-  function handleSearchSubmit(e: any) {
-    e.preventDefault();
-    setFilter(e.target.value);
-  }
+  const handleClearFilters = () => setFilters(emptyBundleFilters);
 
   const { size, gap, columns, count } = useMemo((): {
     size: { width: number; height: number };
@@ -144,6 +163,10 @@ function BundlesGrid() {
     estimateSize: () => size.height,
     gap,
   });
+
+  useEffect(() => {
+    parentRef.current?.scrollTo({ top: 0 });
+  }, [filters]);
 
   return (
     <div className="bundles-grid">
@@ -200,17 +223,16 @@ function BundlesGrid() {
         </NavbarGroup>
         <NavbarGroup align="right">
           <InputGroup
-            inputRef={(element) => {
-              ((element ?? {}) as any).onsearch = handleSearchSubmit;
-            }}
             name="search"
             fill
             className="search"
             leftIcon="search"
             placeholder="Search"
             type="search"
-            defaultValue={filter}
+            value={filters.text}
+            onChange={(e) => setFilters({ ...filters, text: e.target.value })}
           />
+          <BundleFilterMenu bundles={allBundles ?? []} filters={filters} onChange={setFilters} />
           <Button
             disabled={isFetchingBundles}
             onClick={handleRefresh}
@@ -221,6 +243,15 @@ function BundlesGrid() {
           <Button variant="minimal" icon="menu" rightIcon="caret-down" />
         </NavbarGroup>
       </Navbar>
+      {isFiltering && !!allBundles && (
+        <BundleFilterSummary
+          filters={filters}
+          onChange={setFilters}
+          onClear={handleClearFilters}
+          shown={bundles?.length ?? 0}
+          total={allBundles.length}
+        />
+      )}
       <ResizeSensor targetRef={parentRef} onResize={(e) => setParentWidth(e[0].contentRect.width)}>
         <div
           ref={parentRef}
@@ -237,6 +268,14 @@ function BundlesGrid() {
           tabIndex={0}
           onKeyDown={() => {}}
         >
+          {isFiltering && bundles?.length === 0 && (
+            <NonIdealState
+              icon="filter"
+              title="No bundles found"
+              description="No bundles match the current filters"
+              action={<Button onClick={handleClearFilters}>Clear Filters</Button>}
+            />
+          )}
           <div
             style={{
               height: `${rowVirtualizer.getTotalSize()}px`,
@@ -253,7 +292,7 @@ function BundlesGrid() {
                     rowElements.push(
                       bundles[index] && (
                         <div
-                          key={index}
+                          key={bundles[index].id}
                           onClick={(e) => {
                             e.stopPropagation();
                           }}
@@ -282,6 +321,7 @@ function BundlesGrid() {
                       top: 0,
                       left: 0,
                       width: '100%',
+                      gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                     ref={rowVirtualizer.measureElement}

@@ -8,6 +8,12 @@ export const ProviderIcons: Record<LoginProvider, JSX.Element | undefined> = {
   unity: <SiUnity />,
 };
 
+export const ProviderNames: Record<LoginProvider, string> = {
+  humble: 'Humble Bundle',
+  fab: 'Fab',
+  unity: 'Unity Asset Store',
+};
+
 const RegisterBundleMethods = (): {
   showBundleInfo: boolean;
   setShowBundleInfo: (show: boolean) => void;

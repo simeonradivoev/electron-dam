@@ -183,6 +183,34 @@ textarea.changed {
   gap: 1em;
 }
 
+.bundle-filter-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.bundle-filter-menu {
+  width: 18em;
+
+  .bundle-filter-tags {
+    max-height: 16em;
+    margin: 0.25em 0 0;
+    padding: 0;
+    list-style: none;
+    overflow-y: auto;
+  }
+}
+
+.bundle-filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5em;
+  max-height: 6em;
+  padding: 0.25em 1em;
+  overflow-y: auto;
+}
+
 .bundles-grid {
 
   display: flex;
@@ -202,10 +230,13 @@ textarea.changed {
     background-color: $pt-app-background-color;
 
     .row {
-      display: flex;
-      flex-direction: row;
+      display: grid;
       gap: 0.5em;
       padding-right: 1em;
+
+      .bundle {
+        width: auto;
+      }
     }
   }
 
