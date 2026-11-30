@@ -27,7 +27,7 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR=src/__tests__/assets` and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. The fixture `dam-database.db` is tracked and gets autosaved by the app, so check `git status` after a run. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR=src/__tests__/assets` and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `mcp.spec.ts` builds its own temporary project and talks to the MCP server over HTTP. The fixture `dam-database.db` is tracked and gets autosaved by the app, so check `git status` after a run. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
@@ -42,6 +42,8 @@ src/
   main/
     main.ts               startup and window creation
     preload.ts            generates window.api / window.apiCallbacks from the IPC schema
+    audio.ts              decode, mix down and resample audio
+    audio-facts.ts        measurements that describe a sound to agents
     util.ts               FilePath, getProjectDir, ignore/support matchers, async helpers
     api/                  feature modules, each exporting Initialize*Api
       types.d.ts          global ambient types (FileTreeNode, BundleInfo, Task, ...)
@@ -54,6 +56,7 @@ src/
       protocols.ts        app:// and thumb:// protocols
       cache/              LRU thumbnail cache
       search/             Orama index, embeddings, search IPC (file is spelled serach-api.ts)
+      mcp/                  local MCP server: HTTP protocol, tools, open project state
       generate-metadata-api.ts  tags/descriptions through transformers.js or Ollama
       import-metadata-api.ts    metadata scraped from URLs (puppeteer, cheerio, Ollama)
     managers/task-manager.ts    task queue with progress and cancellation
@@ -121,6 +124,16 @@ Data lives beside the user's assets in readable formats, by design:
 - Text embeddings use `Xenova/gte-small`, 384 dimensions. Changing the model means updating `vector[384]` in `Orama.ts`. Stored embeddings carry the model name and a description hash, and are regenerated when either differs.
 - The image and audio classifiers are bundled in `assets/models`; `gte-small` is not, and is cached under Electron's `appData`.
 - Ollama is optional; host and model are settings.
+
+- Transformers.js doesn't resample raw samples. Decode audio with `decodeAudioFile`, then `mixToMono` and `resample` to the model's rate. Never call `audio-decode` directly: its decoders are shared and it needs a `node-wav` workaround.
+- Bump `indexVersion` in `Orama.ts` when the schema or the indexed fields change, otherwise cached indexes hide it. `keywords` holds the path split into words, because the tokenizer keeps `_` and `-` together.
+
+### MCP server
+
+- `api/mcp` serves agents over stateless Streamable HTTP on `127.0.0.1`. `mcp-api.ts` is global and follows the `mcpEnabled` / `mcpPort` settings; `mcp-project.ts` holds the open project, set in `LoadDatabaseExact` and cleared on `close`.
+- `mcp-server.ts` implements the protocol by hand (tools only) and checks the token, `Host` and `Origin`. Keep those checks for anything added.
+- Add tools in `mcp-tools.ts` with `defineTool`. They are read-only, take ids from the search index only (`requireEntry`), and throw `McpToolError` for messages meant for the agent. Keep results small; clients cap them.
+- Present machine written metadata as unverified, and only call something measured if it comes from the file itself.
 
 ### Tasks
 

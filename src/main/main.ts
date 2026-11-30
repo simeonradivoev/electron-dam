@@ -26,6 +26,7 @@ import InitializeCallbacks from './api/callbacks';
 import { LoadDatabase } from './api/database-api';
 import InitializeGenerateMetadataApi from './api/generate-metadata-api';
 import InitializeImportMetadataApi from './api/import-metadata-api';
+import InitializeMcpApi from './api/mcp/mcp-api';
 import InstallProjectDirectoryApi from './api/project-api';
 import InitializeProtocols, { RegisterProtocols } from './api/protocols';
 import { initialize as InitializeEmbeddings } from './api/search/EmbeddingsService';
@@ -153,6 +154,7 @@ app
     InitializeTransformersApi();
     await InitializeGenerateMetadataApi(apiGetters, store);
     InitializeSettingsApi(apiGetters, store);
+    InitializeMcpApi(apiGetters, store);
     InitializeProtocols(store);
     InstallUpdateChecks(apiGetters, apiCallbacks);
 

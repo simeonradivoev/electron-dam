@@ -64,6 +64,12 @@ declare global {
   interface Description {
     description?: string;
   }
+  interface McpStatus {
+    running: boolean;
+    error?: string;
+    url: string;
+    token?: string;
+  }
   interface VersionMetadata {
     version: string;
   }

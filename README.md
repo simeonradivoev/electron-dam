@@ -22,6 +22,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Virtual Bundles
 * Compressed bundle Support
 * Asset exporting
+* Local MCP server so AI agents can find assets
 
 ## Supported formats
 * 3D Models: (obj, fbx, gltf, stl)
@@ -32,6 +33,24 @@ I created this app because I got to a point where I had a ton of assets accumula
 
 ## How To Use
 I keep a minimal [wiki](https://github.com/simeonradivoev/electron-dam/wiki) as most features I've tried to make evident as much as I can in the UX or by adding tooltip all over the place.
+
+## AI Agents (MCP)
+Agents such as Claude Code can search your project through a local [MCP](https://modelcontextprotocol.io) server. It is read only, off by default, only reachable from your own computer and runs while the app is open.
+
+1. Enable **MCP Server** in **Settings > Agents** and save.
+2. Copy the connect command shown there and run it in a terminal. It looks like this:
+   ```
+   claude mcp add --transport http dam http://127.0.0.1:4455/mcp --header "Authorization: Bearer <token>"
+   ```
+
+| Tool | What it does |
+| --- | --- |
+| `library_overview` | Asset counts, metadata coverage and bundles |
+| `search_assets` | Ranked search with type, bundle and duration filters. Copies in other formats are merged |
+| `get_asset` | File paths, license, metadata and measurements of up to 5 assets |
+| `preview_asset` | Images of textures, bundle covers and models you have viewed |
+
+Most agents can't hear, so audio is decoded and measured for them: length, silence, loudness, attack, decay, brightness, number of events and how well it loops. Assets inside zip files are not searchable yet.
 
 ## Roadmap
 You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/issues?q=is%3Aissue%20state%3Aopen%20label%3Aenhancement) but mostly I add things I find useful or missing. I am more of a hands off person as I have lots of active projects, so I may not be consistent but I did try and make the asset management be file based avoiding losses on tool change. 

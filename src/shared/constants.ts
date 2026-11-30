@@ -177,6 +177,8 @@ export const channelsSchema = {
     logout: {} as ChannelGetter<void, [provider: LoginProvider]>,
     checkLogin: {} as ChannelGetter<boolean, [provider: LoginProvider]>,
     importBundles: {} as ChannelGetter<void, [provider: LoginProvider]>,
+    getMcpStatus: {} as ChannelGetter<McpStatus>,
+    resetMcpToken: {} as ChannelGetter<void>,
   },
   on: {
     fileAdded: {} as ChannelSub<[path: string]>,
@@ -227,6 +229,7 @@ export enum ImportType {
 export enum OptionCategory {
   General = 'general',
   Metadata = 'metadata',
+  Agents = 'agents',
   Debug = 'debug',
 }
 
@@ -316,6 +319,24 @@ export const Options = {
     type: 'enum',
     category: OptionCategory.Metadata,
   },
+  mcpEnabled: {
+    label: 'MCP Server',
+    subLabel: 'Let AI agents on this computer search the project',
+    description:
+      'Agents can read asset names, metadata and previews, but not change anything.\nOnly works while the app is running.',
+    schema: z.boolean().default(false),
+    type: 'bool',
+    category: OptionCategory.Agents,
+  },
+  mcpPort: {
+    label: 'MCP Server Port',
+    schema: z.number().int().min(1024).max(65535).default(4455),
+    type: 'number',
+    category: OptionCategory.Agents,
+    min: 1024,
+    max: 65535,
+    stepSize: 1,
+  },
 } satisfies OptionsType;
 
 export interface GetOption {
@@ -344,6 +365,7 @@ export type StoreSchema = z.infer<typeof StoreSchemaZod>;
 export const StoreSchemaZod = z
   .object({
     projectDirectory: z.string().default(''),
+    mcpToken: z.string().optional(),
     windowSize: z
       .object({
         width: z.number(),

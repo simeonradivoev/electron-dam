@@ -1,0 +1,225 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { createServer } from 'net';
+import { tmpdir } from 'os';
+import path from 'path';
+import { test, expect, _electron as electron, ElectronApplication } from '@playwright/test';
+import sharp from 'sharp';
+import ipcMainApiInvokeHandler from './utils';
+
+const mainPath = path.join(__dirname, '../../../release/app/dist/main/main.js');
+const SAMPLE_RATE = 44100;
+
+/** Mono 16 bit WAV */
+function createWav(seconds: number, sample: (time: number) => number) {
+  const length = Math.round(seconds * SAMPLE_RATE);
+  const wav = Buffer.alloc(44 + length * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + length * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(SAMPLE_RATE, 24);
+  wav.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(length * 2, 40);
+  for (let i = 0; i < length; i += 1) {
+    wav.writeInt16LE(Math.round(sample(i / SAMPLE_RATE) * 32767), 44 + i * 2);
+  }
+  return wav;
+}
+
+const tone = (time: number, frequency: number) => Math.sin(2 * Math.PI * frequency * time);
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+test.describe.serial('MCP server', () => {
+  let electronApp: ElectronApplication;
+  let status: McpStatus;
+  const tempDir = mkdtempSync(path.join(tmpdir(), 'electron-dam-mcp-'));
+  const projectDir = path.join(tempDir, 'project');
+  const bundleDir = path.join(projectDir, 'Test Sounds');
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(status.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${status.token}`,
+        ...headers,
+      },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+  const request = async (method: string, params?: object) =>
+    (await (await post({ jsonrpc: '2.0', id: 1, method, params })).json()) as any;
+
+  const callTool = async (name: string, args: object = {}) =>
+    (await request('tools/call', { name, arguments: args })).result;
+
+  const callJsonTool = async (name: string, args: object = {}) => {
+    const result = await callTool(name, args);
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    return JSON.parse(result.content[0].text);
+  };
+
+  test.beforeAll('Setup', async () => {
+    ['Wav', 'Mp3', 'Doors'].forEach((d) => mkdirSync(path.join(bundleDir, d), { recursive: true }));
+    writeFileSync(
+      path.join(bundleDir, 'bundle.json'),
+      JSON.stringify({ description: 'Sounds for tests' }),
+    );
+    // Starts after 0.5 seconds, is low and fades out quickly
+    const hit = createWav(1, (t) => (t < 0.5 ? 0 : 0.8 * tone(t, 200) * Math.exp(-(t - 0.5) * 40)));
+    writeFileSync(path.join(bundleDir, 'Wav', 'gun_rifleShot_03.wav'), hit);
+    writeFileSync(path.join(bundleDir, 'Mp3', 'gun_rifleShot_03.wav'), hit);
+    writeFileSync(
+      path.join(bundleDir, 'Doors', 'gun_rifleShot_03.wav'),
+      createWav(2, (t) => 0.1 * tone(t, 6000)),
+    );
+    await sharp({ create: { width: 2000, height: 1000, channels: 3, background: 'red' } })
+      .png()
+      .toFile(path.join(bundleDir, 'brick_wall.png'));
+    writeFileSync(path.join(tempDir, 'secret.wav'), hit);
+
+    electronApp = await electron.launch({
+      args: [mainPath, `--user-data-dir=${path.join(tempDir, 'user')}`],
+      env: { DAM_PROJECT_DIR: projectDir, NODE_ENV: 'development', START_MINIMIZED: 'true' },
+    });
+    await electronApp.firstWindow();
+  });
+
+  test.afterAll(async () => {
+    await electronApp.close();
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+
+  const getStatus = async () =>
+    (await ipcMainApiInvokeHandler(electronApp, 'getMcpStatus')) as McpStatus;
+
+  test('Is off until enabled', async () => {
+    expect(await getStatus()).toMatchObject({ running: false });
+    await ipcMainApiInvokeHandler(electronApp, 'setSetting', 'mcpPort', await getFreePort());
+    await ipcMainApiInvokeHandler(electronApp, 'setSetting', 'mcpEnabled', true);
+    status = await getStatus();
+    expect(status).toMatchObject({ running: true });
+    expect(status.token).toHaveLength(48);
+  });
+
+  test('Rejects requests it should not answer', async () => {
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    expect((await post(ping)).status).toBe(200);
+    expect((await post(ping, { Authorization: '' })).status).toBe(401);
+    expect((await post(ping, { Authorization: 'Bearer wrong' })).status).toBe(401);
+    expect((await post(ping, { Origin: 'https://example.com' })).status).toBe(403);
+    expect((await post(ping, { Origin: 'null' })).status).toBe(403);
+    expect((await post(ping, { 'MCP-Protocol-Version': '1999-01-01' })).status).toBe(400);
+    expect((await post('not json')).status).toBe(400);
+    expect((await post([ping])).status).toBe(400);
+    expect((await post('x'.repeat(2 * 1024 * 1024)).catch(() => ({ status: 413 }))).status).toBe(
+      413,
+    );
+    const get = await fetch(status.url, { headers: { Authorization: `Bearer ${status.token}` } });
+    expect(get.status).toBe(405);
+  });
+
+  test('Speaks the protocol', async () => {
+    const { result } = await request('initialize', { protocolVersion: '2025-06-18' });
+    expect(result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} } });
+    expect(
+      (await request('initialize', { protocolVersion: '2099-01-01' })).result.protocolVersion,
+    ).toBe('2025-11-25');
+    expect((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
+    expect((await request('nope')).error.code).toBe(-32601);
+    const { tools } = (await request('tools/list')).result;
+    expect(tools.map((t: any) => t.name)).toEqual([
+      'library_overview',
+      'search_assets',
+      'get_asset',
+      'preview_asset',
+    ]);
+    tools.forEach((t: any) => expect(t.inputSchema.type).toBe('object'));
+  });
+
+  test('Describes the library', async () => {
+    await expect
+      .poll(async () => (await callJsonTool('library_overview')).counts, { timeout: 15000 })
+      .toEqual({ Audio: 3, Textures: 1, Bundle: 1 });
+    expect((await callJsonTool('library_overview')).bundles).toEqual([
+      { id: 'Test Sounds', name: 'Test Sounds', assets: 4 },
+    ]);
+  });
+
+  test('Finds parts of names and merges formats', async () => {
+    const { results } = await callJsonTool('search_assets', {
+      query: 'rifle shot',
+      types: ['Audio'],
+    });
+    expect(results).toHaveLength(2);
+    expect(results.filter((r: any) => r.sameAssetInOtherFormats?.length === 1)).toHaveLength(1);
+
+    const long = await callJsonTool('search_assets', { query: 'rifle', minDurationSec: 1.5 });
+    expect(long.results.map((r: any) => r.id)).toEqual([
+      path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
+    ]);
+    const invalid = await callTool('search_assets', { query: 'rifle', types: ['Nope'] });
+    expect(invalid.isError).toBe(true);
+  });
+
+  test('Measures audio', async () => {
+    const [hit, hum] = await callJsonTool('get_asset', {
+      ids: [
+        // Forward slashes should work everywhere
+        'Test Sounds/Wav/gun_rifleShot_03.wav',
+        path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav'),
+      ],
+    });
+    expect(hit.absolutePath).toBe(path.join(bundleDir, 'Wav', 'gun_rifleShot_03.wav'));
+    expect(hit.bundle).toMatchObject({ name: 'Test Sounds', license: 'unknown' });
+    expect(hit.measured).toMatchObject({ durationSec: 1, channels: 1, events: 1 });
+    expect(hit.measured.leadingSilenceSec).toBeCloseTo(0.5, 1);
+    expect(hit.measured.decayMs).toBeLessThan(120);
+    expect(hit.measured.brightnessHz).toBeLessThan(500);
+    expect(hit.measured.loop.seamlessLikely).toBe(false);
+    expect(hum.measured.peakDb).toBeCloseTo(-20, 0);
+    expect(hum.measured.brightnessHz).toBeGreaterThan(5900);
+    expect(hum.measured.brightnessHz).toBeLessThan(6100);
+    expect(hum.measured.loop.seamlessLikely).toBe(true);
+  });
+
+  test('Previews images', async () => {
+    const result = await callTool('preview_asset', { id: 'Test Sounds/brick_wall.png' });
+    expect(result.content[0]).toMatchObject({ type: 'image', mimeType: 'image/webp' });
+    const image = await sharp(Buffer.from(result.content[0].data, 'base64')).metadata();
+    expect(image).toMatchObject({ width: 768, height: 384 });
+  });
+
+  test('Keeps other files out of reach', async () => {
+    const ids = ['../secret.wav', path.join(tempDir, 'secret.wav'), 'dam-database.db'];
+    const results = await Promise.all(ids.map((id) => callTool('get_asset', { ids: [id] })));
+    results.forEach((result) => expect(result.isError).toBe(true));
+  });
+
+  test('Stops and replaces tokens', async () => {
+    const oldToken = status.token!;
+    await ipcMainApiInvokeHandler(electronApp, 'resetMcpToken');
+    status = await getStatus();
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    expect((await post(ping, { Authorization: `Bearer ${oldToken}` })).status).toBe(401);
+    expect((await post(ping)).status).toBe(200);
+    await ipcMainApiInvokeHandler(electronApp, 'setSetting', 'mcpEnabled', false);
+    expect(await getStatus()).toMatchObject({ running: false });
+    await expect(post(ping)).rejects.toThrow();
+  });
+});

@@ -1,3 +1,5 @@
+import { readFile } from 'fs/promises';
+
 /** Sinc zero crossings on each side of the resampling kernel. Higher is sharper but slower. */
 const ZERO_CROSSINGS = 16;
 
@@ -97,4 +99,22 @@ export function fixClippedWavSamples(bytes: Uint8Array): void {
     }
     pos = start + size;
   }
+}
+
+// The decoders are shared and stateful, so files have to be decoded one at a time
+let decodeQueue: Promise<unknown> = Promise.resolve();
+
+export function decodeAudioFile(absolutePath: string): Promise<AudioBuffer> {
+  const decoded = decodeQueue.then(async () => {
+    // hack to load it, issue with typescript loading
+    // eslint-disable-next-line no-eval
+    const module = await (eval(`import('audio-decode')`) as Promise<{
+      default: (bytes: Uint8Array) => Promise<AudioBuffer>;
+    }>);
+    const bytes = new Uint8Array(await readFile(absolutePath));
+    fixClippedWavSamples(bytes);
+    return module.default(bytes);
+  });
+  decodeQueue = decoded.catch(() => undefined);
+  return decoded;
 }

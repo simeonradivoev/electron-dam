@@ -16,6 +16,7 @@ import InitializeThumbnailCache from './cache/thumbnail-cache';
 import { InitializeDatabaseCallbacks } from './callbacks';
 import InitializeFileInfoApi from './file-info-api';
 import InitializeFileSystemApi from './file-system-api';
+import { openMcpProject } from './mcp/mcp-project';
 import { projectEvents } from './project-api';
 import { InitializeSearchApi } from './search/serach-api';
 
@@ -78,12 +79,19 @@ export function LoadDatabaseExact(
 
       database.name = appVersion;
       const databaseAbortController = new AbortController();
+      const mcp = openMcpProject(directory);
       let fileSystemApi: ReturnType<typeof InitializeFileSystemApi>;
       const reIndexTask = () =>
         addTask(
           'Indexing Assets',
-          (manualAbort, progress) =>
-            fileSystemApi.fileIndexRegistry.index(databaseAbortController.signal, progress),
+          async (manualAbort, progress) => {
+            mcp.project.indexing = true;
+            try {
+              await fileSystemApi.fileIndexRegistry.index(databaseAbortController.signal, progress);
+            } finally {
+              mcp.project.indexing = false;
+            }
+          },
           { blocking: false, icon: 'search-text', signal: databaseAbortController.signal },
         );
 
@@ -107,6 +115,7 @@ export function LoadDatabaseExact(
           registerMainHandlers(api);
 
           database.on('close', () => {
+            mcp.close();
             fileSystemApi.cleanup();
             searchApi.cleanup();
             unregisterMainHandlers(api);

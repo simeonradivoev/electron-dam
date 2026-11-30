@@ -18,7 +18,7 @@ import {
   MainIpcGetter,
   ImportType,
 } from '../../shared/constants';
-import { fixClippedWavSamples, mixToMono, resample } from '../audio';
+import { decodeAudioFile, mixToMono, resample } from '../audio';
 import { addTask } from '../managers/task-manager';
 import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync } from '../util';
 import { checkMetadataIssues, findBundleInfoForFile } from './bundles-api';
@@ -33,7 +33,6 @@ import {
 import { GetThumbnailPath, GetAbsoluteThumbnailPathForFile } from './protocols';
 import { getSetting } from './settings';
 
-let audioDecode: (buf: ArrayBuffer | Uint8Array) => Promise<AudioBuffer>;
 let ollama: Ollama;
 
 export default async function InitializeGenerateMetadataApi(
@@ -121,10 +120,7 @@ export default async function InitializeGenerateMetadataApi(
           },
         );
 
-        const buffer = await readFile(filePath.absolute);
-        const bufferData = new Uint8Array(buffer);
-        fixClippedWavSamples(bufferData);
-        const audioBuffer = await audioDecode(bufferData);
+        const audioBuffer = await decodeAudioFile(filePath.absolute);
         // The pipeline only resamples files it loads itself, raw samples must already match the model
         const audioData = resample(
           mixToMono(audioBuffer),
@@ -277,10 +273,6 @@ export default async function InitializeGenerateMetadataApi(
       true,
     );
   }
-
-  // hack to load it, issue with typescript loading
-  const module = await (eval(`import('audio-decode')`) as Promise<any>);
-  audioDecode = module.default;
 
   api.saveAudioPeaks = async (localPath, peaks) => {
     const filePath = FilePath.fromStore(store, normalize(localPath));
