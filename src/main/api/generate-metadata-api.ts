@@ -18,6 +18,7 @@ import {
   MainIpcGetter,
   ImportType,
 } from '../../shared/constants';
+import { fixClippedWavSamples, mixToMono, resample } from '../audio';
 import { addTask } from '../managers/task-manager';
 import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync } from '../util';
 import { checkMetadataIssues, findBundleInfoForFile } from './bundles-api';
@@ -122,21 +123,14 @@ export default async function InitializeGenerateMetadataApi(
 
         const buffer = await readFile(filePath.absolute);
         const bufferData = new Uint8Array(buffer);
+        fixClippedWavSamples(bufferData);
         const audioBuffer = await audioDecode(bufferData);
-        let audioData = audioBuffer.getChannelData(0);
-        if (Array.isArray(audioData)) {
-          if (audioData.length > 1) {
-            const SCALING_FACTOR = Math.sqrt(2);
-
-            // Merge channels (into first channel to save memory)
-            for (let i = 0; i < audioData[0].length; ++i) {
-              audioData[0][i] = (SCALING_FACTOR * (audioData[0][i] + audioData[1][i])) / 2;
-            }
-          }
-
-          // Select first channel
-          audioData = audioData[0];
-        }
+        // The pipeline only resamples files it loads itself, raw samples must already match the model
+        const audioData = resample(
+          mixToMono(audioBuffer),
+          audioBuffer.sampleRate,
+          classifier.processor!.feature_extractor!.config.sampling_rate,
+        );
 
         const output = (await classifier(audioData, { top_k: 6 })) as AudioClassificationOutput;
         const transformerTags = output.map((m) => m.label.toLowerCase()).sort();
