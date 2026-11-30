@@ -11,7 +11,7 @@ import sharp from 'sharp';
 import { zipDelimiter, StoreSchema } from '../../shared/constants';
 import { FilePath, getProjectDir, imageMediaFormatsMatch, mkdirs } from '../util';
 import { findBundleInfoForFile, findFolderPreview, findZipPreviewReadable } from './bundles-api';
-import { thumbCache } from './cache/thumbnail-cache';
+import { touchThumbnail, trackThumbnail } from './cache/thumbnail-cache';
 import { pathExistsSync, pathStat } from './file-system-api';
 
 export function RegisterProtocols() {
@@ -190,7 +190,7 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
                     );
 
                     if (pathExistsSync(zipCachePreviewPath)) {
-                      thumbCache?.get(zipCachePreviewPath.path);
+                      touchThumbnail(zipCachePreviewPath);
                       const stream = createReadStream(
                         path.join(zipCachePreviewPath.projectDir, zipCachePreviewPath.path),
                       );
@@ -208,7 +208,7 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
                     const previewStats = await zipStream
                       .pipe(sharp().resize(maxSize).webp())
                       .toFile(path.join(zipCachePreviewPath.projectDir, zipCachePreviewPath.path));
-                    thumbCache?.set(zipCachePreviewPath.path, previewStats.size);
+                    trackThumbnail(zipCachePreviewPath, previewStats.size);
                     callback({
                       mimeType: 'image/webp',
                       data: createReadStream(
@@ -232,7 +232,7 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
               statInfo,
             );
             if (pathExistsSync(cachePreviewPath)) {
-              thumbCache?.get(cachePreviewPath.path);
+              touchThumbnail(cachePreviewPath);
               const stream = createReadStream(
                 path.join(cachePreviewPath.projectDir, cachePreviewPath.path),
               );
@@ -285,7 +285,7 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
                   .resize(maxSize)
                   .webp()
                   .toFile(path.join(cachePreviewPath.projectDir, cachePreviewPath.path));
-                thumbCache?.set(cachePreviewPath.path, fileStat.size);
+                trackThumbnail(cachePreviewPath, fileStat.size);
                 callback({
                   mimeType: 'image/webp',
                   data: createReadStream(
@@ -310,8 +310,9 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
                   );
 
                   // we might be creating the bundle preview for other files
-                  if (activeFileOperations.has(cachePreviewPath.path)) {
-                    await activeFileOperations.get('absoluteCachePreviewPath');
+                  const operationKey = cachePreviewPath.absolute;
+                  if (activeFileOperations.has(operationKey)) {
+                    await activeFileOperations.get(operationKey);
                   }
 
                   // thumbnail for the bundle preview exists, get it back
@@ -331,13 +332,10 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
                   const writePromise = readStream
                     .pipe(sharp().resize(maxSize).webp())
                     .toFile(path.join(cachePreviewPath.projectDir, cachePreviewPath.path))
-                    .then((s) => {
-                      activeFileOperations.delete(bundlePreviewAbsolutePath);
-                      return s;
-                    });
-                  activeFileOperations.set(bundlePreviewAbsolutePath, writePromise);
+                    .finally(() => activeFileOperations.delete(operationKey));
+                  activeFileOperations.set(operationKey, writePromise);
                   const previewStats = await writePromise;
-                  thumbCache?.set(cachePreviewPath.path, previewStats.size);
+                  trackThumbnail(cachePreviewPath, previewStats.size);
                   callback({
                     statusCode: 200,
                     mimeType: 'image/webp',
@@ -359,7 +357,7 @@ export default function InitializeProtocols(store: Store<StoreSchema>) {
             const previewStat = await sharp(thumbnail?.toPNG())
               .webp()
               .toFile(path.join(cachePreviewPath.projectDir, cachePreviewPath.path));
-            thumbCache?.set(cachePreviewPath.path, previewStat.size);
+            trackThumbnail(cachePreviewPath, previewStat.size);
 
             callback({
               statusCode: 200,

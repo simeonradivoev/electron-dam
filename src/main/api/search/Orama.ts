@@ -23,7 +23,7 @@ import { persist, restore, restoreFromFile } from '@orama/plugin-data-persistenc
 import { pluginQPS } from '@orama/plugin-qps';
 import log from 'electron-log/main';
 import ElectronStore from 'electron-store';
-import { FileHasher, FilePath, getProjectDir } from 'main/util';
+import { FileHasher, FilePath, getProjectDir, mkdirs } from 'main/util';
 import { number } from 'zod/v3';
 import { FileType, StoreSchema } from '../../../shared/constants';
 import { forAllAssetsInProject } from '../file-system-api';
@@ -97,6 +97,7 @@ export async function persistIndex(store: ElectronStore<StoreSchema>, hash: numb
     return false;
   }
 
+  mkdirs(FilePath.fromStore(store, '.cache'));
   await clearOldIndexes(store);
 
   try {

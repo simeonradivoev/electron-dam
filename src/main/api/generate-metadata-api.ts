@@ -21,7 +21,7 @@ import {
 import { addTask } from '../managers/task-manager';
 import { compressStringToBase64, dataUrlToBuffer, FilePath, foreachAsync } from '../util';
 import { checkMetadataIssues, findBundleInfoForFile } from './bundles-api';
-import { thumbCache } from './cache/thumbnail-cache';
+import { trackThumbnail } from './cache/thumbnail-cache';
 import {
   forAllAssetsIn,
   getAllAssetsIn,
@@ -161,10 +161,10 @@ export default async function InitializeGenerateMetadataApi(
             Use the automatically generated labels as clues as they may be unreliable.
             Include as many labels as you can.
             Format the output into JSON.`;
-          let content = `Describe the audio with filename ${filePath}.
+          let content = `Describe the audio with filename ${filePath.path}.
           Unreliable automatically generated tags are ${transformerTags.join(',')}.`;
           if (bundle) {
-            content += `Part of the asset bundle named ${filePath} with the description: \n ${bundle.bundle.description}`;
+            content += `Part of the asset bundle named ${bundle.name} with the description: \n ${bundle.bundle.description}`;
             systemContent += `\nTake into account the name of the file as it might include clues.
             Take into account the bundle information such as name and description if provided.`;
             if (bundle.previewUrl) {
@@ -304,7 +304,7 @@ export default async function InitializeGenerateMetadataApi(
     const previewStats = await sharp(dataUrlToBuffer(data))
       .resize({ width: 256, height: 256, withoutEnlargement: true })
       .toFile(path.join(previewPath.projectDir, previewPath.path));
-    thumbCache?.set(previewPath.path, previewStats.size);
+    trackThumbnail(previewPath, previewStats.size);
   };
   api.autoMetadata = (filePath, type, missingOnly) =>
     addTask('Auto Metadata ', (a, p) =>

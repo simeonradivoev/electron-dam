@@ -1,8 +1,9 @@
 /* eslint-disable no-await-in-loop */
 import { spawn } from 'child_process';
 import { createWriteStream } from 'fs';
-import { writeFile, readFile, mkdir, rename, stat, rm } from 'fs/promises';
+import { writeFile, readFile, mkdir, rename, stat, rm, copyFile } from 'fs/promises';
 import path, { normalize } from 'path';
+import { pipeline } from 'stream/promises';
 import { dialog, BrowserWindow, shell, Notification, session } from 'electron';
 import log from 'electron-log';
 import Store from 'electron-store';
@@ -21,7 +22,15 @@ import {
   AnyMetadataChanges,
 } from '../../shared/constants';
 import { addTask } from '../managers/task-manager';
-import { FilePath, getProjectDir, getRandom, ignoredFilesMatch } from '../util';
+import {
+  ensureForwardPath,
+  FilePath,
+  getProjectDir,
+  getRandom,
+  getZipParentFs,
+  ignoredFilesMatch,
+  mkdirs,
+} from '../util';
 import {
   findBundlePath,
   forAllAssetsInProject,
@@ -360,24 +369,39 @@ async function exportBundle(
 
   if (!zipFile.canceled && zipFile.filePath) {
     const zipFilePath = zipFile.filePath;
-    const bundleFiles = await getAllAssetsIn(p);
-    const zip = new JSZip();
-    bundleFiles.forEach((file, i) => {
-      zip.file(file.path.substring(p.path.length + 1), readFile(file.path));
-      abort.throwIfAborted();
-      progress(i / bundleFiles.length);
-    });
 
-    zip
-      .generateNodeStream({ type: 'nodebuffer', streamFiles: true })
-      .pipe(createWriteStream(zipFilePath))
-      .on('finish', () => {
-        new Notification({
-          title: 'Bundle Exported',
-          body: `Bundle exported to ${zipFilePath}`,
-        }).show();
-        shell.showItemInFolder(zipFilePath);
-      });
+    if (await isArchive(p)) {
+      // Already a zip, no need to repack it
+      await copyFile(p.absolute, zipFilePath);
+    } else {
+      const bundleFiles = await getAllAssetsIn(p, abort);
+      const zip = new JSZip();
+      const added = new Set<string>();
+      for (let i = 0; i < bundleFiles.length; i += 1) {
+        abort.throwIfAborted();
+        const asset = p.with(bundleFiles[i].path);
+        // Files inside nested archives don't exist on disk, so export the archive itself
+        const source = bundleFiles[i].isArchived ? await getZipParentFs(asset) : asset;
+        if (source && !added.has(source.path)) {
+          added.add(source.path);
+          const entryPath = ensureForwardPath(path.relative(p.path, source.path));
+          zip.file(entryPath, await readFile(source.absolute));
+        }
+        progress(i / bundleFiles.length);
+      }
+
+      await pipeline(
+        zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true }),
+        createWriteStream(zipFilePath),
+        { signal: abort },
+      );
+    }
+
+    new Notification({
+      title: 'Bundle Exported',
+      body: `Bundle exported to ${zipFilePath}`,
+    }).show();
+    shell.showItemInFolder(zipFilePath);
   }
 }
 
@@ -479,9 +503,13 @@ export default function InitializeBundlesApi(
       virtualBundles.findAndRemove({ id: bundleId });
       return;
     }
-    const bundlePath = normalize(path.join(getProjectDir(store) ?? '', bundleId, BundleMetaFile));
-    if (await stat(bundlePath).catch(() => false)) {
-      await rm(bundlePath);
+    const bundlePath = FilePath.fromStore(store, normalize(bundleId));
+    // Zip bundles keep their metadata next to the archive
+    const metaPath = (await isArchive(bundlePath))
+      ? bundlePath.with(`${bundlePath.path}.${BundleMetaFile}`)
+      : bundlePath.join(BundleMetaFile);
+    if (pathExistsSync(metaPath)) {
+      await rm(metaPath.absolute);
     }
   }
 
@@ -538,7 +566,10 @@ export default function InitializeBundlesApi(
       throw new Error('Could not find the source type of the bundle');
     }
 
-    const projectDir = store.get('projectDirectory');
+    const projectDir = getProjectDir(store);
+    if (!projectDir) {
+      throw new Error('Project Directory Not Set');
+    }
     const { canceled, filePaths } = await dialog.showOpenDialog({
       properties: ['createDirectory', 'openDirectory'],
       defaultPath: projectDir,
@@ -561,6 +592,7 @@ export default function InitializeBundlesApi(
 
         progress(0.1);
         const response = await fetch(downloadURL, { signal: abort });
+        mkdirs(new FilePath(projectDir, '.cache'));
         const downloadAbsolutePath = path.join(projectDir, '.cache', `download${zipDelimiter}`);
         const fileStream = createWriteStream(downloadAbsolutePath);
         try {

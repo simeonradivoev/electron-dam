@@ -2,7 +2,7 @@
 /* eslint import/prefer-default-export: off */
 import { promises } from 'dns';
 import EventEmitter from 'events';
-import { existsSync, mkdirSync, Stats } from 'fs';
+import { mkdirSync, Stats } from 'fs';
 import { stat } from 'fs/promises';
 import path from 'path';
 import { URL } from 'url';
@@ -61,15 +61,7 @@ export function resolveHtmlPath(htmlFileName: string) {
 }
 
 export function mkdirs(p: FilePath) {
-  const dirs = p.path.split(path.sep);
-  let prevDir = dirs.splice(0, 1)[0];
-  while (dirs.length > 0) {
-    const curDir = path.join(prevDir, ...dirs.splice(0, 1));
-    if (!existsSync(path.join(p.projectDir, curDir))) {
-      mkdirSync(path.join(p.projectDir, curDir));
-    }
-    prevDir = curDir;
-  }
+  mkdirSync(p.absolute, { recursive: true });
 }
 
 export function getRandom<T>(arr: Array<T>, n: number, seed: string): Array<T> {
