@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import classNames from 'classnames';
 import { useState } from 'react';
 import { humanFileSize, QueryKeys } from 'renderer/scripts/utils';
+import IndexedSounds from './IndexedSounds';
 
 function formatSeconds(seconds: number) {
   if (seconds < 60) {
@@ -41,7 +42,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 function Resources({ resources }: { resources: SoundSearchResources }) {
   const { cpuPercent, memoryBytes, totalMemoryBytes, device, gpu } = resources;
   return (
-    <>
+    <div className="resource-meters">
       <Meter
         label="Processor"
         value={cpuPercent / 100}
@@ -73,7 +74,7 @@ function Resources({ resources }: { resources: SoundSearchResources }) {
           `Running on the graphics card${gpu ? ` (${gpu.name})` : ''}. `}
         It runs at a lower priority than other programs.
       </div>
-    </>
+    </div>
   );
 }
 
@@ -116,88 +117,96 @@ export default function SoundSearch() {
 
   return (
     <div className="sound-search">
-      <p className={Classes.TEXT_MUTED}>
-        Lets agents find audio by what it sounds like instead of what it is called. Every sound is
-        processed once on this computer. You can stop at any time and continue later, and what is
-        done already can be searched.
-      </p>
-      <Callout
-        title={title}
-        icon={isComplete && !isRunning ? 'tick' : 'volume-up'}
-        intent={isRunning ? 'primary' : 'none'}
-      >
-        <ProgressBar
-          className="sound-search-progress"
-          animate={isRunning}
-          stripes={isRunning}
-          intent={isComplete ? 'success' : 'primary'}
-          value={progress}
-        />
-        <div className="resource-facts">
-          {isDownloading ? (
-            <Fact
-              label="Downloaded"
-              value={`${humanFileSize(status.downloadedBytes ?? 0)} of ${humanFileSize(status.modelBytes)}`}
-            />
-          ) : (
-            <Fact
-              label="Sounds"
-              value={`${status.indexed.toLocaleString()} of ${status.total.toLocaleString()}`}
-            />
-          )}
-          {status.soundsPerSecond !== undefined && (
-            <Fact label="Speed" value={`${status.soundsPerSecond.toFixed(1)} per second`} />
-          )}
-          {status.secondsLeft !== undefined && (
-            <Fact label="Time left" value={formatSeconds(status.secondsLeft)} />
-          )}
-          {status.failed > 0 && <Fact label="Unreadable" value={status.failed.toLocaleString()} />}
-        </div>
-        <ButtonGroup>
-          {isRunning ? (
+      <div className="sound-search-main">
+        <p className={Classes.TEXT_MUTED}>
+          Lets agents find audio by what it sounds like instead of what it is called. Every sound is
+          processed once on this computer. You can stop at any time and continue later, and what is
+          done already can be searched.
+        </p>
+        <Callout
+          title={title}
+          icon={isComplete && !isRunning ? 'tick' : 'volume-up'}
+          intent={isRunning ? 'primary' : 'none'}
+        >
+          <ProgressBar
+            className="sound-search-progress"
+            animate={isRunning}
+            stripes={isRunning}
+            intent={isComplete ? 'success' : 'primary'}
+            value={progress}
+          />
+          <div className="resource-facts">
+            {isDownloading ? (
+              <Fact
+                label="Downloaded"
+                value={`${humanFileSize(status.downloadedBytes ?? 0)} of ${humanFileSize(status.modelBytes)}`}
+              />
+            ) : (
+              <Fact
+                label="Sounds"
+                value={`${status.indexed.toLocaleString()} of ${status.total.toLocaleString()}`}
+              />
+            )}
+            {status.soundsPerSecond !== undefined && (
+              <Fact label="Speed" value={`${status.soundsPerSecond.toFixed(1)} per second`} />
+            )}
+            {status.secondsLeft !== undefined && (
+              <Fact label="Time left" value={formatSeconds(status.secondsLeft)} />
+            )}
+            {status.failed > 0 && (
+              <Fact label="Unreadable" value={status.failed.toLocaleString()} />
+            )}
+          </div>
+          <ButtonGroup>
+            {isRunning ? (
+              <Button
+                icon="stop"
+                intent="danger"
+                loading={stop.isPending}
+                onClick={() => stop.mutate()}
+              >
+                Stop
+              </Button>
+            ) : (
+              <Button
+                icon="play"
+                intent="primary"
+                loading={start.isPending}
+                onClick={() => start.mutate()}
+              >
+                {status.indexed > 0 ? 'Continue' : 'Start'}
+                {!status.modelReady && ` (downloads ${humanFileSize(status.modelBytes)})`}
+              </Button>
+            )}
             <Button
-              icon="stop"
-              intent="danger"
-              loading={stop.isPending}
-              onClick={() => stop.mutate()}
+              icon="trash"
+              disabled={status.indexed === 0 && !status.modelReady}
+              loading={remove.isPending}
+              onClick={() => setConfirmsDelete(true)}
             >
-              Stop
+              Delete
             </Button>
-          ) : (
-            <Button
-              icon="play"
-              intent="primary"
-              loading={start.isPending}
-              onClick={() => start.mutate()}
-            >
-              {status.indexed > 0 ? 'Continue' : 'Start'}
-              {!status.modelReady && ` (downloads ${humanFileSize(status.modelBytes)})`}
-            </Button>
-          )}
-          <Button
-            icon="trash"
-            disabled={status.indexed === 0 && !status.modelReady}
-            loading={remove.isPending}
-            onClick={() => setConfirmsDelete(true)}
-          >
-            Delete
-          </Button>
-        </ButtonGroup>
-      </Callout>
+          </ButtonGroup>
+        </Callout>
 
-      <H5>Resources</H5>
-      {status.resources ? (
-        <Resources resources={status.resources} />
-      ) : (
-        <div className={Classes.TEXT_MUTED}>Not using the processor or memory right now.</div>
-      )}
-      <div className="resource-facts">
-        <Fact
-          label="Model on disk"
-          value={status.modelReady ? humanFileSize(status.modelBytes) : 'Not downloaded'}
-        />
-        <Fact label="Sound index on disk" value={humanFileSize(status.indexBytes)} />
+        <H5>Resources</H5>
+        {status.resources ? (
+          <Resources resources={status.resources} />
+        ) : (
+          <div className={Classes.TEXT_MUTED}>Not using the processor or memory right now.</div>
+        )}
+        <div className="resource-facts">
+          <Fact
+            label="Model on disk"
+            value={status.modelReady ? humanFileSize(status.modelBytes) : 'Not downloaded'}
+          />
+          <Fact label="Sound index on disk" value={humanFileSize(status.indexBytes)} />
+        </div>
       </div>
+
+      {(status.indexed > 0 || status.failed > 0 || status.currentPath) && (
+        <IndexedSounds status={status} />
+      )}
 
       <Alert
         isOpen={confirmsDelete}

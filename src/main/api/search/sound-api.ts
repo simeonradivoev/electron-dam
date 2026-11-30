@@ -2,6 +2,7 @@
 import { execFile } from 'child_process';
 import { rm } from 'fs/promises';
 import { totalmem } from 'os';
+import { normalize } from 'path';
 import { promisify } from 'util';
 import { app } from 'electron';
 import log from 'electron-log/main';
@@ -11,9 +12,10 @@ import { addTask } from '../../managers/task-manager';
 import { FilePath } from '../../util';
 import { pathStat } from '../file-system-api';
 import { getSetting } from '../settings';
-import { getAllEntries } from './Orama';
+import { getAllEntries, getEntry } from './Orama';
 import getAlternatesKey from './alternates';
-import { SoundEntry, SoundIndex } from './sound-index';
+import { SoundEntry, SoundIndex, StoredSound } from './sound-index';
+import SoundLabels from './sound-labels';
 import {
   deleteSoundModel,
   downloadSoundModel,
@@ -177,6 +179,8 @@ export function InitializeSoundApi(
   };
   current = project;
 
+  const labels = new SoundLabels(project.embedText);
+
   let abort: AbortController | undefined;
   let runSignal: AbortSignal | undefined;
   let running: Promise<void> | undefined;
@@ -187,6 +191,7 @@ export function InitializeSoundApi(
         started: number;
         done: number;
         total: number;
+        currentPath?: string;
       }
     | undefined;
 
@@ -238,20 +243,25 @@ export function InitializeSoundApi(
     return outdated;
   }
 
-  /** Undefined if the file can't be read. A crash is tried again once, as it may not be its fault. */
-  async function embedOrCrash(entry: SoundEntry, signal: AbortSignal) {
+  /** Without a vector if it failed. A crash is tried again once, as it may not be its fault. */
+  async function embedOrCrash(
+    entry: SoundEntry,
+    signal: AbortSignal,
+  ): Promise<{ vector?: Float32Array; error?: string; crashed?: boolean }> {
+    let message = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        return await project.embedFile(new FilePath(projectDir, entry.path).absolute);
+        return { vector: await project.embedFile(new FilePath(projectDir, entry.path).absolute) };
       } catch (error) {
         signal.throwIfAborted();
-        log.warn(`Could not index sound ${entry.path}: ${(error as Error).message}`);
+        message = (error as Error).message;
+        log.warn(`Could not index sound ${entry.path}: ${message}`);
         if (!(error instanceof SoundWorkerStopped)) {
-          return undefined;
+          return { error: message };
         }
       }
     }
-    return 'crashed' as const;
+    return { error: message, crashed: true };
   }
 
   async function indexSounds(signal: AbortSignal, progress: ProgressReporter) {
@@ -274,12 +284,13 @@ export function InitializeSoundApi(
     try {
       for (const entry of outdated) {
         signal.throwIfAborted();
-        const result = await embedOrCrash(entry, signal);
-        crashes = result === 'crashed' ? crashes + 1 : 0;
+        run.currentPath = entry.path;
+        const { vector, error, crashed } = await embedOrCrash(entry, signal);
+        crashes = crashed ? crashes + 1 : 0;
         if (crashes >= MAX_CRASHES_IN_A_ROW) {
           throw new Error('Sound search keeps crashing. Try another Embedding Device.');
         }
-        index.set(entry, result === 'crashed' ? undefined : result);
+        index.set({ ...entry, error }, vector);
         run.done += 1;
         if (Date.now() - lastDetail > DETAIL_INTERVAL_MS) {
           lastDetail = Date.now();
@@ -385,6 +396,7 @@ export function InitializeSoundApi(
     return {
       state: store.get('soundSearch'),
       phase: run?.phase,
+      currentPath: run?.currentPath,
       ...getSoundCounts(),
       failed: index.failedCount,
       ...getSpeed(),
@@ -393,6 +405,33 @@ export function InitializeSoundApi(
       modelBytes: soundModelBytes,
       indexBytes,
       resources,
+    };
+  };
+
+  const describeSound = (entry: StoredSound): IndexedSound => ({
+    path: entry.path,
+    labels: entry.vector && labels.get(entry.vector),
+    failed: entry.failed,
+    error: entry.error,
+  });
+  api.getIndexedSound = async (file) => {
+    await loaded;
+    const asset = getEntry(normalize(file));
+    const entry = asset && index.getEntry(getAlternatesKey(asset));
+    return entry ? describeSound(entry) : null;
+  };
+  api.getIndexedSounds = async ({ filter, failedOnly, limit }) => {
+    await loaded;
+    const words = (filter ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = index
+      .getEntries()
+      .filter(
+        ({ path, failed }) =>
+          (!failedOnly || failed) && words.every((word) => path.toLowerCase().includes(word)),
+      );
+    return {
+      total: matching.length,
+      sounds: matching.slice(-limit).reverse().map(describeSound),
     };
   };
 

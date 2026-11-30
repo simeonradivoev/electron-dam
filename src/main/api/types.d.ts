@@ -73,6 +73,8 @@ declare global {
   interface SoundSearchStatus {
     state: 'off' | 'on' | 'paused';
     phase?: 'downloading' | 'indexing';
+    /** The sound that's being processed */
+    currentPath?: string;
     /** Sounds with at least one current embedding, and all sounds in the project */
     indexed: number;
     total: number;
@@ -85,6 +87,19 @@ declare global {
     modelBytes: number;
     indexBytes: number;
     resources?: SoundSearchResources;
+  }
+  interface IndexedSounds {
+    /** How many match, as only some of them are returned */
+    total: number;
+    /** The last processed first */
+    sounds: IndexedSound[];
+  }
+  interface IndexedSound {
+    path: string;
+    /** What it sounds like to the model. Missing until they're ready, empty if nothing fits. */
+    labels?: string[];
+    failed?: boolean;
+    error?: string;
   }
   interface SoundSearchResources {
     /** Of the whole processor */

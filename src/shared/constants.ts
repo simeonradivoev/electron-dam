@@ -180,6 +180,11 @@ export const channelsSchema = {
     getMcpStatus: {} as ChannelGetter<McpStatus>,
     resetMcpToken: {} as ChannelGetter<void>,
     getSoundSearchStatus: {} as ChannelGetter<SoundSearchStatus>,
+    getIndexedSounds: {} as ChannelGetter<
+      IndexedSounds,
+      [options: { filter?: string; failedOnly?: boolean; limit: number }]
+    >,
+    getIndexedSound: {} as ChannelGetter<IndexedSound | null, [path: string]>,
     startSoundSearch: {} as ChannelGetter<void>,
     stopSoundSearch: {} as ChannelGetter<void>,
     deleteSoundSearch: {} as ChannelGetter<void>,

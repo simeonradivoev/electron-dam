@@ -136,6 +136,7 @@ Data lives beside the user's assets in readable formats, by design:
 - CLAP embeds audio and text into the same space. `sound-api.ts` runs the indexing task and reports status, `sound-index.ts` stores vectors in `.cache/soundIndex.bin`, `sound-model.ts` downloads the pinned model to `<userData>/models` and talks to `sound-worker.ts`.
 - Nothing is downloaded or indexed until the user starts it. Cancelling, from any place, sets `soundSearch` to `paused` and it stays stopped until they continue. Closing the project or app doesn't.
 - Copies of a sound in other formats share one vector through `getAlternatesKey`. Changing that key, the model or the padding requires bumping `VERSION` in `sound-index.ts`.
+- `sound-labels.ts` turns vectors into words to show to people. They are guesses, are not stored in the project and are not used by search. Their embeddings are cached next to the model.
 - The worker exits on cancel and after being idle, to free its memory. Keep decoding and inference out of the main process.
 - `src/main/preload.ts` is built separately for development. After adding IPC channels, run `npm run start:preload` before testing an unpackaged build, or the renderer won't see them.
 

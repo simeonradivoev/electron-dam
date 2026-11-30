@@ -12,7 +12,11 @@ export interface SoundEntry {
   mtimeMs: number;
   /** Files that could not be read are kept so that they aren't retried every time */
   failed?: boolean;
+  /** Why it failed, older indexes don't have it */
+  error?: string;
 }
+
+export type StoredSound = SoundEntry & { vector?: Float32Array };
 
 interface SoundIndexHeader {
   version: number;
@@ -31,7 +35,7 @@ const FLOAT_BYTES = Float32Array.BYTES_PER_ELEMENT;
  * have one. It's a single file so that the two can't get mixed up.
  */
 export class SoundIndex {
-  private entries = new Map<string, SoundEntry & { vector?: Float32Array }>();
+  private entries = new Map<string, StoredSound>();
 
   public readonly filePath: string;
 
@@ -82,12 +86,13 @@ export class SoundIndex {
     const header: SoundIndexHeader = {
       version: VERSION,
       model: this.model,
-      entries: all.map(({ key, path: file, size, mtimeMs, failed }) => ({
+      entries: all.map(({ key, path: file, size, mtimeMs, failed, error }) => ({
         key,
         path: file,
         size,
         mtimeMs,
         failed,
+        error,
       })),
     };
     const headerBytes = Buffer.from(JSON.stringify(header));
@@ -117,7 +122,14 @@ export class SoundIndex {
   }
 
   set(entry: SoundEntry, vector: Float32Array | undefined) {
+    // Moved to the end, so that the order is the one they were processed in
+    this.entries.delete(entry.key);
     this.entries.set(entry.key, { ...entry, vector, failed: vector ? undefined : true });
+  }
+
+  /** In the order they were processed */
+  getEntries() {
+    return Array.from(this.entries.values());
   }
 
   /** Removes everything that isn't in the given keys */
@@ -125,6 +137,10 @@ export class SoundIndex {
     const unused = Array.from(this.entries.keys()).filter((key) => !keys.has(key));
     unused.forEach((key) => this.entries.delete(key));
     return unused.length;
+  }
+
+  getEntry(key: string) {
+    return this.entries.get(key);
   }
 
   getVector(key: string) {

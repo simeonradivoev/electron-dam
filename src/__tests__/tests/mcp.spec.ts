@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs';
 import { createServer } from 'net';
 import { tmpdir } from 'os';
 import path from 'path';
@@ -246,6 +246,43 @@ test.describe.serial('MCP server', () => {
     expect(
       (await callTool('find_similar_sounds', { id: 'Test Sounds/brick_wall.png' })).isError,
     ).toBe(true);
+  });
+
+  test('Lists processed sounds', async () => {
+    const list = (options: object) =>
+      ipcMainApiInvokeHandler(electronApp, 'getIndexedSounds', { limit: 10, ...options });
+    const doors = path.join('Test Sounds', 'Doors', 'gun_rifleShot_03.wav');
+    const wav = path.join('Test Sounds', 'Wav', 'gun_rifleShot_03.wav');
+    // The last one first, and without labels as there's no model to make them
+    expect(await list({})).toMatchObject({ total: 2, sounds: [{ path: doors }, { path: wav }] });
+    expect(await list({ limit: 1 })).toMatchObject({ total: 2, sounds: [{ path: doors }] });
+    expect(await list({ filter: 'RIFLE wav' })).toMatchObject({ total: 2 });
+    expect(await list({ filter: 'rifle doors' })).toMatchObject({
+      total: 1,
+      sounds: [{ path: doors, labels: undefined }],
+    });
+    expect(await list({ failedOnly: true })).toEqual({ total: 0, sounds: [] });
+    // Other formats are the same sound
+    const get = (file: string) => ipcMainApiInvokeHandler(electronApp, 'getIndexedSound', file);
+    expect(await get('Test Sounds/Mp3/gun_rifleShot_03.wav')).toMatchObject({ path: wav });
+    expect(await get('Test Sounds/brick_wall.png')).toBeNull();
+  });
+
+  test('Saves audio previews when there are no thumbnails yet', async () => {
+    const thumbnails = path.join(projectDir, '.cache', 'thumbnails');
+    rmSync(thumbnails, { recursive: true, force: true });
+    const image = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: 'red' },
+    })
+      .png()
+      .toBuffer();
+    await ipcMainApiInvokeHandler(
+      electronApp,
+      'saveAudioPreview',
+      'Test Sounds/Wav/gun_rifleShot_03.wav',
+      `data:image/png;base64,${image.toString('base64')}`,
+    );
+    expect(readdirSync(thumbnails)).toHaveLength(1);
   });
 
   test('Leaves sound search off until it is started', async () => {

@@ -33,6 +33,7 @@ import PreviewPanelImage from '../Previews/PreviewPanelImage';
 import PreviewPanelVideo from '../Previews/PreviewPanelVideo';
 import FileInfoTags from './FileInfoTags';
 import FolderFileGrid from './FolderFileGrid';
+import SoundLabels from './SoundLabels';
 
 interface FileInfoPanelProps {
   item?: string;
@@ -358,6 +359,7 @@ const FileInfoPanel: React.FC<FileInfoPanelProps> = ({
               <Tag icon="flame" minimal />
             </Tooltip>
           )}
+          {!!fileInfo?.audioMetadata && <SoundLabels path={fileInfo.path} />}
         </ul>
       )}
 

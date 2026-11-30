@@ -67,6 +67,7 @@ export const QueryKeys = {
   download: 'download',
   mcpStatus: 'mcpStatus',
   soundSearch: 'soundSearch',
+  indexedSounds: 'indexedSounds',
 };
 
 export const Help = {

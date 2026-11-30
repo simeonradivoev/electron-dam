@@ -54,7 +54,8 @@ function getModelsDir() {
   return path.join(app.getPath('userData'), 'models');
 }
 
-function getModelFile(file: string) {
+/** Files in here are deleted together with the model */
+export function getModelFile(file: string) {
   return path.join(getModelsDir(), soundModel.name, file);
 }
 

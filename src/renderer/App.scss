@@ -1512,17 +1512,114 @@ textarea.changed {
     .bp6-tab-list {
       display: none;
     }
+
+    // The list gets the space that's left, so that the page doesn't scroll
+    &:has(.sound-search) {
+      container-type: inline-size;
+      display: flex;
+      flex-direction: column;
+
+      > .settings-content {
+        flex: 1 0 auto;
+        display: flex;
+        flex-direction: column;
+      }
+    }
   }
 
   .sound-search {
-    max-width: 640px;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1em 2em;
+
+    @container (min-width: 760px) {
+      flex-direction: row;
+    }
+  }
+
+  .sound-search-main,
+  .indexed-sounds-panel {
     display: flex;
     flex-direction: column;
     gap: 1em;
+    min-width: 0;
+    max-width: 640px;
+  }
+
+  .indexed-sounds-panel {
+    flex-grow: 1;
+
+    @container (min-width: 760px) {
+      flex: 1 0 0;
+      max-width: 900px;
+    }
+  }
+
+  .sound-search-main {
+    @container (min-width: 760px) {
+      flex: 0 0 45%;
+    }
   }
 
   .sound-search-progress {
     margin: 0.75em 0;
+  }
+
+  .indexed-sounds-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+
+    .bp6-input-group {
+      flex-grow: 1;
+    }
+  }
+
+  .indexed-sounds {
+    @extend .y-scroll;
+    flex: 1 0 200px;
+    height: 200px;
+  }
+
+  .indexed-sound {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0.25em 0;
+
+    > .bp6-spinner {
+      width: 24px;
+    }
+  }
+
+  .indexed-sound-name {
+    flex: 1 1 0;
+    min-width: 0;
+    cursor: pointer;
+
+    &:hover > :first-child {
+      text-decoration: underline;
+    }
+  }
+
+  .indexed-sound-labels {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.25em;
+    max-width: 55%;
+  }
+
+  .resource-meters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75em 2em;
+
+    > :last-child {
+      grid-column: 1 / -1;
+    }
   }
 
   .resource-facts {
