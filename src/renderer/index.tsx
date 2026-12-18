@@ -9,6 +9,7 @@ import BundleEditor from './components/Bundles/BundleEditor';
 import BundleInfoPreview from './components/Bundles/BundleInfoPreview';
 import BundleNew from './components/Bundles/BundleNew';
 import BundlesGrid from './components/Bundles/BundlesGrid';
+import DuplicatesPage from './components/Duplicates/DuplicatesPage';
 import Explorer from './components/ExplorerPanel/Explorer';
 import Home from './components/HomePanel/Home';
 import SearchPage from './components/SearchPage/SearchPage';
@@ -50,6 +51,7 @@ const route = createHashRouter(
           element: <Explorer />,
         },
         { path: 'tasks', element: <TasksPage /> },
+        { path: 'duplicates', element: <DuplicatesPage /> },
         { path: 'search/*', element: <SearchPage /> },
         { path: 'settings/*', element: <Settings /> },
       ],

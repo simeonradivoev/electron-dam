@@ -5,11 +5,13 @@ import '@orama/plugin-qps';
 import log from 'electron-log/main';
 import Store from 'electron-store';
 import Loki from 'lokijs';
-import { FileHasher, FilePath, getProjectDir } from 'main/util';
+import { FileHasher, FilePath, getProjectDir, walkLimit } from 'main/util';
 import { stringSimilarity } from 'string-similarity-js';
 import {
+  BundleMetaFile,
   StoreSchema,
   FileFormatsToFileTypes,
+  MetaFileExtension,
   FileType,
   MainIpcGetter,
   similarSoundsPrefix,
@@ -210,8 +212,17 @@ export function InitializeSearchApi(
       }
       // Most assets have no metadata, so it alone doesn't show which were added or removed
       hasher.add(node.path);
+      // The walk saw from the folder's listing that there is none
+      if (node.hasMetadata === false) {
+        return;
+      }
       try {
-        const metaStats = await pathStat(await getMetaId(new FilePath(projectDir, node.path)));
+        const filePath = new FilePath(projectDir, node.path);
+        // The walk doesn't read stats, but tells folders from files. It skips zip files.
+        const metaPath = node.isDirectory
+          ? filePath.join(BundleMetaFile)
+          : filePath.with(`${node.path}.${MetaFileExtension}`);
+        const metaStats = await walkLimit(() => stat(metaPath.absolute));
         hasher.add(node.path, metaStats.size, metaStats.mtimeMs);
       } catch {
         // empty

@@ -27,11 +27,12 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. `ASSETSTORE_CACHE_PATH` keeps them away from Unity's real downloads. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `duplicates.spec.ts` sets `DAM_TEST_TRASH_DIR`, so removed files go to a folder instead of the Recycle Bin. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. `ASSETSTORE_CACHE_PATH` keeps them away from Unity's real downloads. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
 - `DAM_PROJECT_DIR`: overrides the stored project directory. Always go through `getProjectDir(store)` so it is respected.
+- `DAM_TEST_TRASH_DIR`: tests only, duplicates removed are moved there instead of to the Recycle Bin.
 - `START_MINIMIZED`, `DEBUG_PROD`, `PORT` (default 4343), `MAIN_ARGS`, `ANALYZE`.
 
 ## Layout
@@ -49,7 +50,9 @@ src/
     util.ts               FilePath, getProjectDir, ignore/support matchers, async helpers
     api/                  feature modules, each exporting Initialize*Api
       types.d.ts          global ambient types (FileTreeNode, BundleInfo, Task, ...)
-      file-system-api.ts  traversal, metadata files, zip entries, chokidar watcher, index registry
+      file-system-api.ts  traversal, metadata files, zip entries, index registry
+      file-watcher.ts     one native recursive fs.watch for the project
+      duplicates-api.ts   finds duplicate files, packs and sounds, removes them to the Recycle Bin
       bundles-api.ts      bundle CRUD, download, export, home page stats
       bundles/            importers: Humble Bundle, Fab, Unity, itch.io (all but the first share store-importer.ts)
       file-info-api.ts    details for a single file
@@ -95,7 +98,7 @@ For an event, add a `ChannelSub` to `channelsSchema.on`, emit it with `apiCallba
 ### Two API lifetimes
 
 - **Global** handlers are registered once in `main.ts` (settings, tasks, window, metadata, updates).
-- **Project** handlers are registered in `LoadDatabaseExact` (`database-api.ts`): file system, file info, accounts, bundles, search. They are removed on the database's `close` event and registered again when the project changes or the page reloads. Anything started here (watchers, listeners) must be cleaned up on `close`.
+- **Project** handlers are registered in `LoadDatabaseExact` (`database-api.ts`): file system, file info, accounts, bundles, search, duplicates. They are removed on the database's `close` event and registered again when the project changes or the page reloads. Anything started here (watchers, listeners) must be cleaned up on `close`.
 
 Order matters inside the init functions. For example, search registers its indexers on `fileIndexRegistry`, so it must run before `reIndexTask`.
 
@@ -109,8 +112,9 @@ Data lives beside the user's assets in readable formats, by design:
 | Folder bundle                                               | `<folder>/bundle.json`, optional `Preview.*` and `Readme.md` |
 | Zip bundle                                                  | `<name>.zip.bundle.json` next to the zip                     |
 | Virtual bundles (no local files)                            | `bundles` collection in `<project>/dam-database.db` (LokiJS) |
-| Thumbnails, search index and sound index    | `<project>/.cache/`                                          |
+| Thumbnails, search and sound index, hashes of duplicates    | `<project>/.cache/`                                          |
 | Copies of what migrations changed                           | `<project>/.dam-backup/<time>/**/*.bak`                      |
+| Duplicate reports and removal logs (Markdown)               | `<project>/.dam-reports/`                                    |
 | App settings                                                | electron-store, validated by `StoreSchemaZod`                |
 
 - Read and write metadata through `getMetadata` / `operateOnMetadata`; `getMetaId` picks the right file. `getMetadata` returns `null` for damaged files, so never write its result back. The `operateOnMetadata` callback returns `true` to save. It throws when asked to create metadata for a folder that isn't a bundle yet.
@@ -208,8 +212,9 @@ Also try it on a copy of a real library, never on the original. A change to stor
 
 ## Gotchas
 
-- The file watcher skips `.cache` and `.dam-backup`. Write many files there first and move them into the project in one step: files that keep arriving slow the watcher down, and Windows can't move folders it watches.
-- Electron reads any path with `.asar` in it as an archive, and fails on the user's own `.asar` files, sometimes where nothing can catch it. The main webpack configs give the file watcher `original-fs`, and processes that write the user's files set `process.noAsar`. Tests fail on uncaught errors in the main process.
+- The file watcher skips `.cache`, `.dam-backup` and `.dam-reports`. Write many files there first and move them into the project in one step, as each file that arrives is an event. It is one native recursive `fs.watch`, so it starts at once and folders in it can be moved. Native events don't say what happened: a path that appears is reported as added (also when a file is replaced by renaming another over it, as metadata is written), and a removed folder is reported without what it held. Metadata files that appear are passed on as changes.
+- Walks over the whole project are slow on large libraries and share Node's 4 file system threads with everything else. Wrap their file system calls in `walkLimit`, pass `{ stats: false, archives: false }` to `forAllAssets*` when sizes, dates or what is inside zip files aren't needed (the indexers get nodes like that), and use `node.hasMetadata`, which the walk knows from the folder's listing, instead of looking for metadata files. The home page's asset stats are kept until a file changes.
+- Electron reads any path with `.asar` in it as an archive, and fails on the user's own `.asar` files, sometimes where nothing can catch it. The file watcher imports `original-fs`, and processes that write the user's files set `process.noAsar`. Tests fail on uncaught errors in the main process.
 - Each chunk of a stream in the main process waits for Electron's event loop, so read big files in large chunks or in another process.
 - itch.io signs in with an API key the user creates, kept encrypted in `itchApiKey`. Its OAuth scopes don't include reading the contents of collections. It sends empty lists as `{}`.
 - Unity's and Fab's endpoints are undocumented. Unity rejects a whole query over one unknown field, so optional ones go in `TAG_FIELDS`, which falls back to fewer. Don't add downloads from the Asset Store: its terms forbid automated access. `unity-package.ts` unpacks what Unity itself has downloaded; "Download with Unity" only opens the store's `com.unity3d.kharma:` link and waits for Unity's file. After unpacking, Unity's copy may only be moved to the Recycle Bin (`unityRemoveDownloads`), never deleted or changed, and nothing outside Unity's download folders. Those are the one set in Unity's preferences (`AssetStoreCacheRootPath` in its registry key on Windows) and the default one. Names in packages are untrusted.

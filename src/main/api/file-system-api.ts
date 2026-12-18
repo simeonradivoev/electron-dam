@@ -1,7 +1,6 @@
 import { Dirent, existsSync, ObjectEncodingOptions, Stats } from 'fs';
-import { readdir, lstat, opendir, stat } from 'fs/promises';
+import { access, readdir, lstat, opendir, stat } from 'fs/promises';
 import path, { basename, dirname, extname, normalize } from 'path';
-import { watch } from 'chokidar';
 import { app, shell } from 'electron';
 import log from 'electron-log/main';
 import Store from 'electron-store';
@@ -34,7 +33,9 @@ import {
   getZipParentFs,
   ignoredFilesMatch,
   supportedFilesMatch,
+  walkLimit,
 } from '../util';
+import watchFolder from './file-watcher';
 
 export type Events = {
   'file-changed': [path: FilePath];
@@ -312,7 +313,7 @@ async function allFilesRec(
 
 function getFileNodeFromZipEntry(
   zipPath: FilePath,
-  zipStats: Stats,
+  zipStats: FileTreeNode['stats'],
   entryPath: string,
   entry: StreamZip.ZipEntry,
 ): FileTreeNode {
@@ -330,10 +331,33 @@ function getFileNodeFromZipEntry(
   } satisfies FileTreeNode;
 }
 
-function getZipEntries(zipPath: FilePath) {
+async function getZipEntries(zipPath: FilePath) {
   // eslint-disable-next-line new-cap
   const zip = new StreamZip.async({ file: zipPath.absolute });
-  return zip.entries();
+  try {
+    return await zip.entries();
+  } finally {
+    await zip.close().catch((e) => log.error(e));
+  }
+}
+
+export interface WalkOptions {
+  /**
+   * Set to false to skip reading each file's stats, which is most of the time a walk takes. Nodes
+   * then have zero sizes and times.
+   */
+  stats?: boolean;
+  /** Set to false to skip what is inside zip files, which have to be opened to list it */
+  archives?: boolean;
+}
+
+const noStats = { size: 0, ino: 0, mtimeMs: 0 };
+
+async function hasFile(absolutePath: string) {
+  return walkLimit(() => access(absolutePath)).then(
+    () => true,
+    () => false,
+  );
 }
 
 /**
@@ -341,6 +365,7 @@ function getZipEntries(zipPath: FilePath) {
  * @param recursive If set to false it will return 1 deep files only if child is a folder.
  * @param parallel Should all files in a folder be processed in parallel rather then iteratively.
  * @param includeBundles If set to true, even bundles will be return. Otherwise returns files only unless recursive is set to false then it will return folders.
+ * @param parentEntries The parent's entries, when they were already read.
  */
 async function forAllFilesRec(
   projectDir: string,
@@ -350,22 +375,37 @@ async function forAllFilesRec(
   parallel: boolean,
   abort?: AbortSignal,
   includeBundles?: boolean,
+  options: WalkOptions = {},
+  parentEntries?: Dirent[],
 ) {
   if (!parent.isDirectory) {
     return;
   }
 
-  const dirs = await readdir(path.join(projectDir, parent.path), { withFileTypes: true });
+  const dirs =
+    parentEntries ??
+    (await walkLimit(() => readdir(path.join(projectDir, parent.path), { withFileTypes: true })));
+  // Metadata files are next to what they describe, so the listing tells which have them
+  const names = new Set(dirs.map((d) => d.name));
   async function handleDir(dir: Dirent) {
     const childPath = path.join(parent.path, dir.name);
-    const isDirectory = dir.isDirectory();
-    const childExt = extname(childPath).toLowerCase();
-    const fileStates = await pathStat(new FilePath(projectDir, childPath));
 
     // Skip meta files
     if (ignoredFilesMatch(childPath)) {
       return;
     }
+
+    const isDirectory = dir.isDirectory();
+    const childExt = extname(childPath).toLowerCase();
+    // Neither a supported file nor a folder, so nothing to report
+    if (!isDirectory && !supportedFilesMatch(childPath)) {
+      return;
+    }
+
+    const fileStates =
+      options.stats === false
+        ? noStats
+        : await walkLimit(() => stat(path.join(projectDir, childPath)));
 
     const child: FileTreeNode = {
       isDirectory,
@@ -376,18 +416,28 @@ async function forAllFilesRec(
       bundlePath: parent.bundlePath,
       isEmpty: false,
       isArchived: false,
+      hasMetadata: names.has(`${dir.name}.${MetaFileExtension}`),
     };
-
-    if (isDirectory) {
-      const bundleMetaPath = path.join(childPath, BundleMetaFile);
-      if (existsSync(path.join(projectDir, bundleMetaPath))) {
-        child.bundlePath = childPath;
-        child.fileType = FileType.Bundle;
-      }
-    }
 
     // Directory
     if (isDirectory) {
+      let childEntries: Dirent[] | undefined;
+      let isBundle: boolean;
+      if (recursive) {
+        // Read now, as it is needed to recurse anyway
+        childEntries = await walkLimit(() =>
+          readdir(path.join(projectDir, childPath), { withFileTypes: true }),
+        );
+        isBundle = childEntries.some((e) => e.name === BundleMetaFile);
+      } else {
+        isBundle = await hasFile(path.join(projectDir, childPath, BundleMetaFile));
+      }
+      child.hasMetadata = isBundle;
+      if (isBundle) {
+        child.bundlePath = childPath;
+        child.fileType = FileType.Bundle;
+      }
+
       if (recursive) {
         if (abort?.aborted) {
           return;
@@ -395,7 +445,17 @@ async function forAllFilesRec(
         if (includeBundles === true && child.fileType === FileType.Bundle) {
           await handler(child);
         }
-        await forAllFilesRec(projectDir, child, handler, true, parallel, abort, includeBundles);
+        await forAllFilesRec(
+          projectDir,
+          child,
+          handler,
+          true,
+          parallel,
+          abort,
+          includeBundles,
+          options,
+          childEntries,
+        );
       } else {
         await handler(child);
         const dirIter = await opendir(path.join(projectDir, childPath));
@@ -405,11 +465,21 @@ async function forAllFilesRec(
       }
     }
     // Non Directory
-    else if (!supportedFilesMatch(childPath)) {
-      /* empty */
-    } else if (childExt === '.zip') {
+    else if (childExt === '.zip') {
       if (recursive) {
-        const zipEntries = await getZipEntries(new FilePath(projectDir, childPath));
+        if (options.archives === false) {
+          // The zip itself, as what it holds is skipped
+          child.isArchived = true;
+          child.hasMetadata = names.has(`${dir.name}.${BundleMetaFile}`);
+          if (child.hasMetadata) {
+            child.bundlePath = childPath;
+          }
+          await handler(child);
+          return;
+        }
+        const zipEntries = await walkLimit(() =>
+          getZipEntries(new FilePath(projectDir, childPath)),
+        );
         await foreachAsync(
           Object.keys(zipEntries).filter((p) => !ignoredFilesMatch(p)),
           (p) => {
@@ -423,8 +493,8 @@ async function forAllFilesRec(
       } else {
         child.isArchived = true;
         child.isDirectory = true;
-        const bundleMetaPath = `${childPath}.${BundleMetaFile}`;
-        if (existsSync(path.join(projectDir, bundleMetaPath))) {
+        child.hasMetadata = names.has(`${dir.name}.${BundleMetaFile}`);
+        if (child.hasMetadata) {
           child.bundlePath = childPath;
           child.fileType = FileType.Bundle;
         }
@@ -454,6 +524,7 @@ export async function forAllAssetsIn(
   parallel: boolean,
   abort?: AbortSignal,
   includeBundles?: boolean,
+  options?: WalkOptions,
 ) {
   const folderStat = await pathStat(destinationPath);
   const bundle = await findBundlePath(destinationPath);
@@ -508,6 +579,7 @@ export async function forAllAssetsIn(
       parallel,
       abort,
       includeBundles,
+      options,
     );
   } else if (folderStat.isFile()) {
     // Just return the file straight up
@@ -545,9 +617,17 @@ export function forAllAssetsInProject(
   parallel: boolean,
   abort?: AbortSignal,
   includeBundles?: boolean,
+  options?: WalkOptions,
 ) {
   const projectDir = getProjectDir(store) ?? '';
-  return forAllAssetsIn(new FilePath(projectDir, ''), handler, parallel, abort, includeBundles);
+  return forAllAssetsIn(
+    new FilePath(projectDir, ''),
+    handler,
+    parallel,
+    abort,
+    includeBundles,
+    options,
+  );
 }
 
 async function setTags(filePath: FilePath, tags: string[]): Promise<string[] | null> {
@@ -718,53 +798,51 @@ async function getChildren(p: FilePath): Promise<FileTreeNode[]> {
 
 function setupFileWatch(api: MainIpcCallbacks, projectDir: string) {
   log.log('Started Watching ', projectDir);
-  const watcher = watch(projectDir, {
-    persistent: true,
-    ignoreInitial: true,
-    awaitWriteFinish: true,
-    ignored: (p: string) =>
-      // Only the app writes there, often many files at once, and watching them slows that down
-      ['.cache', '.dam-backup'].includes(path.relative(projectDir, p).split(path.sep)[0]),
-  });
-
-  watcher
-    .on('add', (p) => {
-      const filePath = p.substring(projectDir.length + 1);
-      fileEvents.emit('file-added', new FilePath(projectDir, filePath));
-      if (!ignoredFilesMatch(p) && supportedFilesMatch(p)) {
-        api.fileAdded(filePath);
+  const dispose = watchFolder(
+    projectDir,
+    // Only the app writes there, often many files at once, and watching them slows that down
+    (p) => ['.cache', '.dam-backup', '.dam-reports'].includes(p.split(path.sep)[0]),
+    ({ type, path: filePath }) => {
+      const isAsset = !ignoredFilesMatch(filePath) && supportedFilesMatch(filePath);
+      switch (type) {
+        case 'add':
+          // Metadata is written to a temporary file that replaces it, which looks like an addition.
+          // Handling it as a change does all that an addition needs too.
+          fileEvents.emit(
+            filePath.endsWith(`.${MetaFileExtension}`) || filePath.endsWith(BundleMetaFile)
+              ? 'file-changed'
+              : 'file-added',
+            new FilePath(projectDir, filePath),
+          );
+          if (isAsset) api.fileAdded(filePath);
+          break;
+        case 'change':
+          fileEvents.emit('file-changed', new FilePath(projectDir, filePath));
+          if (isAsset) api.fileChanged(filePath);
+          break;
+        case 'unlink':
+          fileEvents.emit('file-removed', new FilePath(projectDir, filePath));
+          if (isAsset) {
+            api.fileUnlinked(filePath);
+          } else if (!ignoredFilesMatch(filePath)) {
+            // Could have been a folder, the watcher only knows those it saw being added
+            api.folderUnlinked(filePath);
+          }
+          break;
+        case 'addDir':
+          if (!ignoredFilesMatch(filePath)) api.folderAdded(filePath);
+          break;
+        case 'unlinkDir':
+          if (!ignoredFilesMatch(filePath)) api.folderUnlinked(filePath);
+          break;
+        default:
       }
-    })
-    .on('addDir', (p) => {
-      if (!ignoredFilesMatch(p) && supportedFilesMatch(p)) {
-        api.folderAdded(p.substring(projectDir.length + 1));
-      }
-    })
-    .on('unlinkDir', (p) => {
-      if (!ignoredFilesMatch(p) && supportedFilesMatch(p)) {
-        api.folderUnlinked(p.substring(projectDir.length + 1));
-      }
-    })
-    .on('unlink', (p) => {
-      const filePath = p.substring(projectDir.length + 1);
-      fileEvents.emit('file-removed', new FilePath(projectDir, filePath));
-      if (!ignoredFilesMatch(p) && supportedFilesMatch(p)) {
-        api.fileUnlinked(p.substring(projectDir.length + 1));
-      }
-    })
-    .on('change', (p) => {
-      const filePath = p.substring(projectDir.length + 1);
-      fileEvents.emit('file-changed', new FilePath(projectDir, filePath));
-      if (!ignoredFilesMatch(p) && supportedFilesMatch(p)) {
-        api.fileChanged(filePath);
-      }
-    });
+    },
+  );
 
   return () => {
-    watcher
-      .close()
-      .then(() => log.log('Stopped Watching ', projectDir))
-      .catch((e) => log.error(e));
+    dispose();
+    log.log('Stopped Watching ', projectDir);
   };
 }
 
@@ -881,6 +959,9 @@ export default function InitializeFileSystemApi(
   const fileIndexersPre: FileIndexingHandler[] = [];
   const fileIndexersPost: (() => Promise<void>)[] = [];
 
+  // Nothing indexed needs the stats, and what is inside zip files isn't indexed
+  const indexWalk: WalkOptions = { stats: false, archives: false };
+
   // File index registry
   const fileIndexRegistry: FileLoaderRegistry = {
     register: (handler) => fileIndexers.push(handler),
@@ -904,6 +985,7 @@ export default function InitializeFileSystemApi(
         true,
         abort,
         true,
+        indexWalk,
       );
 
       // What was found so far is incomplete
@@ -934,6 +1016,7 @@ export default function InitializeFileSystemApi(
         false,
         abort,
         true,
+        indexWalk,
       );
 
       if (!abort.aborted) {

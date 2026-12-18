@@ -116,6 +116,15 @@ function SideMenu() {
         icon={tasks.length > 0 ? 'inbox-update' : 'inbox'}
       />
       <Button
+        title="Duplicates"
+        variant="minimal"
+        active={!!useMatch('duplicates')}
+        onClick={() => {
+          navigate('/duplicates');
+        }}
+        icon="duplicate"
+      />
+      <Button
         title={`Search (${searchQuery})`}
         variant="minimal"
         active={!!useMatch('search/*')}

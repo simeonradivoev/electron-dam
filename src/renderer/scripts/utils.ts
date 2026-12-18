@@ -70,6 +70,7 @@ export const QueryKeys = {
   indexedSounds: 'indexedSounds',
   importCollections: 'importCollections',
   unityPackages: 'unityPackages',
+  duplicates: 'duplicates',
 };
 
 /** Message of an error thrown in the main process, without what Electron puts before it */

@@ -53,6 +53,7 @@ import {
   waitForUnityDownload,
 } from './bundles/unity-package';
 import {
+  fileEvents,
   findBundlePath,
   forAllAssetsInProject,
   getAllAssetsIn,
@@ -121,7 +122,9 @@ async function savePreview(previewUrl: string, folder: FilePath, signal: AbortSi
 }
 
 export async function checkMetadataIssues(projectDir: string, node: FileTreeNode) {
-  const metadata = await getMetadata(new FilePath(projectDir, node.path));
+  // Most assets have none, and the walk that found it may already know
+  const metadata =
+    node.hasMetadata === false ? null : await getMetadata(new FilePath(projectDir, node.path));
   return {
     missingDescription: !metadata?.description,
     missingTags: !metadata?.tags?.length,
@@ -483,11 +486,10 @@ export default function InitializeBundlesApi(
     });
   }
 
-  async function getHomeBundles(): Promise<HomePageBundles | undefined> {
+  /** Walks the whole project, so it is kept until a file changes */
+  async function getAssetStats(projectDir: string) {
     const issues: MetadataIssues[] = [];
     let assetsSize = 0;
-    const projectDir = getProjectDir(store);
-    if (!projectDir) return undefined;
     await forAllAssetsInProject(
       store,
       async (node) => {
@@ -498,6 +500,30 @@ export default function InitializeBundlesApi(
       },
       true,
     );
+    return { issues, assetsSize };
+  }
+
+  let assetStats: ReturnType<typeof getAssetStats> | undefined;
+  const clearAssetStats = () => {
+    assetStats = undefined;
+  };
+  fileEvents.on('file-added', clearAssetStats);
+  fileEvents.on('file-changed', clearAssetStats);
+  fileEvents.on('file-removed', clearAssetStats);
+  db.on('close', () => {
+    fileEvents.off('file-added', clearAssetStats);
+    fileEvents.off('file-changed', clearAssetStats);
+    fileEvents.off('file-removed', clearAssetStats);
+  });
+
+  async function getHomeBundles(): Promise<HomePageBundles | undefined> {
+    const projectDir = getProjectDir(store);
+    if (!projectDir) return undefined;
+    assetStats ??= getAssetStats(projectDir).catch((error) => {
+      assetStats = undefined;
+      throw error;
+    });
+    const { issues, assetsSize } = await assetStats;
 
     const missingBundlesCount = issues.filter((stats) => !stats.hasBundle).length;
     const missingMetadataCount = issues.filter(

@@ -211,6 +211,10 @@ export const channelsSchema = {
     startSoundSearch: {} as ChannelGetter<void>,
     stopSoundSearch: {} as ChannelGetter<void>,
     deleteSoundSearch: {} as ChannelGetter<void>,
+    getDuplicatesScan: {} as ChannelGetter<DuplicatesScan | null>,
+    scanDuplicates: {} as ChannelGetter<DuplicatesScan>,
+    removeDuplicates: {} as ChannelGetter<DuplicateRemovalResult, [removals: DuplicateRemoval[]]>,
+    openDuplicatesReport: {} as ChannelGetter<void, [reportPath: string]>,
   },
   on: {
     fileAdded: {} as ChannelSub<[path: string]>,

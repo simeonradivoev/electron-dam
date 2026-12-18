@@ -1883,3 +1883,127 @@ $badge-dot-size: 8px;
     }
   }
 }
+
+.duplicates-page {
+  padding: 20px 30px 0;
+  height: 100%;
+  display: flex;
+  flex-grow: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+
+  .duplicates-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+
+    h2 {
+      margin: 0 auto 0 0;
+    }
+  }
+
+  .duplicates-tabs {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+
+    .bp6-tab-panel {
+      display: flex;
+      flex-direction: column;
+      flex-grow: 1;
+      min-height: 0;
+      margin-top: 10px;
+    }
+  }
+
+  .duplicates-similar {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+    gap: 10px;
+  }
+
+  .duplicates-threshold {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 0 10px 10px;
+
+    .bp6-slider {
+      flex-grow: 1;
+    }
+  }
+
+  .duplicates-list {
+    flex-grow: 1;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .duplicates-group {
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+  }
+
+  .duplicates-group-title {
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+
+  .duplicates-pack {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    .bp6-control {
+      margin: 0;
+    }
+  }
+
+  .duplicates-pack-info {
+    flex-grow: 1;
+    min-width: 0;
+  }
+
+  .duplicates-copy {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+
+    .bp6-control {
+      margin: 0;
+    }
+
+    &.selected .duplicates-path {
+      text-decoration: line-through;
+      opacity: 0.7;
+    }
+
+    &.kept .duplicates-path {
+      font-weight: 600;
+    }
+  }
+
+  .duplicates-path {
+    flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .duplicates-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 15px;
+    padding: 10px 0;
+    border-top: 1px solid rgba(128, 128, 128, 0.2);
+  }
+}

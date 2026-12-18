@@ -28,6 +28,7 @@ export const ignoredFilesMatch = picomatch(
     '**/Readme.md',
     '.cache',
     '.dam-backup',
+    '.dam-reports',
     `**/*.${MetaFileExtension}`,
     `**/*.${BundleMetaFile}`,
     ...previewTypes.map((t) => `**/Preview${t}`),
@@ -189,6 +190,38 @@ export async function mapAsync<T, V>(values: T[], mapper: (value: T) => Promise<
   }
   return results;
 }
+
+/** Runs at most `concurrency` of the given functions at a time, in the order they were given */
+export function createLimiter(concurrency: number) {
+  let running = 0;
+  const queue: (() => void)[] = [];
+  return async function limit<T>(fn: () => Promise<T>): Promise<T> {
+    if (running >= concurrency) {
+      // The slot is handed over by the one that finishes, so it is never taken by another
+      await new Promise<void>((resolve) => {
+        queue.push(resolve);
+      });
+    } else {
+      running += 1;
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = queue.shift();
+      if (next) {
+        next();
+      } else {
+        running -= 1;
+      }
+    }
+  };
+}
+
+/**
+ * For walks over the whole project. Node runs file system calls on 4 threads, shared with
+ * everything else, so an unbounded walk of a large library makes every other request wait.
+ */
+export const walkLimit = createLimiter(8);
 
 export async function foreachAsync<T>(
   values: T[],

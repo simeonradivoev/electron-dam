@@ -183,6 +183,18 @@ function getSounds() {
   return sounds;
 }
 
+/** The sounds of the open project that have a vector, one for every sound however many formats */
+export async function getSoundVectors(projectDir: string) {
+  const project = current;
+  if (project?.projectDir !== projectDir) {
+    return [];
+  }
+  await project.loaded;
+  return project.index
+    .getEntries()
+    .filter((entry): entry is typeof entry & { vector: Float32Array } => !!entry.vector);
+}
+
 export function getSoundCounts() {
   return { indexed: current?.index.size ?? 0, total: getSounds().size };
 }

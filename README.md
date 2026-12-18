@@ -27,6 +27,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Virtual Bundles, which can be linked to a folder you already have
 * Compressed bundle Support
 * Asset exporting
+* Finding and removing duplicate files, packs and sounds
 * Local MCP server so AI agents can find assets
 
 ## Supported formats
@@ -71,8 +72,19 @@ Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingfa
 
 It is good at kinds of sounds and moods, and weak at exact counts, spoken words, negation ("without") and clips under half a second.
 
+## Duplicates
+**Duplicates** in the side menu scans the library for:
+
+* **Identical files:** the same content, wherever it is and whatever it's called, including files inside zip files. Files are compared by content, only those of the same size are read, and what was read is remembered so scanning again is quick.
+* **Duplicate packs:** bundles, zip files and folders whose files are mostly in other packs, such as a pack downloaded twice or a zip file next to its extracted folder.
+* **Near-identical sounds:** sounds that Sound Search finds almost the same, like re-encoded or trimmed copies. Only sounds it has processed are compared.
+
+Each scan writes a report with steps to follow to `.dam-reports` in the project. Nothing is selected for removal but what the scan suggests: for identical files the copy with tags or a description is kept, then the one in the larger pack, and a pack is suggested when another pack has all of its files. Near-identical sounds are never selected for you. You can change all of it before pressing **Remove Selected**.
+
+Removed files and packs go to the Recycle Bin, together with their tags and descriptions. Right before that, each file is compared byte for byte with a copy that stays, and skipped if there is none. A pack is skipped if it also holds files the app doesn't list, like documents, as they would be lost with it. A log of what was moved and where the copies are is written next to the report.
+
 ## Your Data
-Tags, descriptions and bundles are stored in readable files next to your assets, and older projects keep working. If opening one has to change files, they are first copied to `.dam-backup` in the project. Everything in `.cache` can be deleted and is made again.
+Tags, descriptions and bundles are stored in readable files next to your assets, and older projects keep working. If opening one has to change files, they are first copied to `.dam-backup` in the project. Everything in `.cache` can be deleted and is made again. Duplicate reports are written to `.dam-reports`.
 
 ## Roadmap
 You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/issues?q=is%3Aissue%20state%3Aopen%20label%3Aenhancement) but mostly I add things I find useful or missing. I am more of a hands off person as I have lots of active projects, so I may not be consistent but I did try and make the asset management be file based avoiding losses on tool change. 

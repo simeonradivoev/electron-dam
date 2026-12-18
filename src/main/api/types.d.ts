@@ -19,6 +19,83 @@ declare global {
       mtimeMs: number;
     };
     isArchived: boolean;
+    /** Whether it has a metadata file, when the walk that found it knows */
+    hasMetadata?: boolean;
+  }
+
+  /** A copy of some content, on disk or inside a zip file */
+  interface DuplicateCopy {
+    path: string;
+    size: number;
+    /** The pack it belongs to: its bundle, the zip it's in, or its folder in the project */
+    pack: string;
+    /** Inside a zip file, so it can only be removed with the whole zip */
+    inZip: boolean;
+    hasMetadata: boolean;
+  }
+
+  /** Files with the same content */
+  interface DuplicateFileGroup {
+    id: string;
+    size: number;
+    copies: DuplicateCopy[];
+    /** The copy suggested to keep, never one inside a zip */
+    keep: string;
+    /** The copies suggested to remove: those not in a zip, other than the one kept */
+    remove: string[];
+  }
+
+  interface DuplicatePack {
+    id: string;
+    isZip: boolean;
+    isBundle: boolean;
+    files: number;
+    size: number;
+    /** How many of its files have a copy in another pack */
+    copiedElsewhere: number;
+    /** The pack holding the most of its files, and how many */
+    closest?: { id: string; files: number; shared: number };
+    hasMetadata: boolean;
+    /** Suggested for removal: another pack that stays has all its files */
+    suggested: boolean;
+    /** Some of the files it holds that the app doesn't list, which would be lost with it */
+    unmanaged?: string[];
+  }
+
+  interface SimilarSoundPair {
+    a: string;
+    b: string;
+    /** Cosine similarity of the sound index's vectors, from 0 to 1 */
+    similarity: number;
+  }
+
+  interface DuplicatesScan {
+    created: number;
+    projectDir: string;
+    assets: number;
+    files: DuplicateFileGroup[];
+    packs: DuplicatePack[];
+    similarSounds: SimilarSoundPair[];
+    /** Sounds with a vector in the sound index, the rest can't be compared */
+    soundsIndexed: number;
+    soundsTotal: number;
+    /** Project-relative path of the written report */
+    reportPath?: string;
+  }
+
+  type DuplicateRemovalKind = 'file' | 'pack' | 'similar';
+
+  interface DuplicateRemoval {
+    kind: DuplicateRemovalKind;
+    path: string;
+    /** The copy that has to remain. For files any identical copy does, if this one is gone. */
+    keep?: string;
+  }
+
+  interface DuplicateRemovalResult {
+    removed: { path: string; kind: DuplicateRemovalKind; keptCopy?: string; size: number }[];
+    skipped: { path: string; kind: DuplicateRemovalKind; reason: string }[];
+    reportPath?: string;
   }
 
   interface GlobalTagEntry {
@@ -260,6 +337,7 @@ declare global {
     index: (abort: AbortSignal, progress: ProgressReporter, force: boolean) => Promise<void>;
   }
 
+  /** Nodes come from a walk that doesn't read stats (they are zero) or look inside zip files */
   type FileIndexingHandler = (
     params: FileIndexerParams,
   ) => Promise<((node: FileTreeNode) => Promise<any>) | void>;
