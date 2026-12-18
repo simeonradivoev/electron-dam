@@ -102,6 +102,8 @@ const createWindow = async (store: Store<StoreSchema>) => {
 
   window.on('closed', () => {
     mainWindow = null;
+    // Other windows, like those of stores, must not keep the app running without a way to see it
+    if (process.platform !== 'darwin') app.quit();
   });
 
   Menu.setApplicationMenu(null);

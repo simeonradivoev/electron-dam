@@ -437,6 +437,14 @@ textarea.changed {
   }
 }
 
+.bundle-download {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin-bottom: 1em;
+  white-space: nowrap;
+}
+
 #preview-bundle-parent {
   margin-top: 0;
   display: flex;

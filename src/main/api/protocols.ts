@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { createReadStream, existsSync, Stats } from 'fs';
 import { stat } from 'fs/promises';
 import path from 'path';
@@ -42,24 +43,29 @@ export function RegisterProtocols() {
 const activeFileOperations = new Map<string, Promise<any>>();
 const thumbQueue = new PQueue({ concurrency: 4, timeout: 2000 });
 
+// sharp can't write paths of 260 characters or more on Windows, and no file system takes longer
+// names than 255
+const MAX_THUMBNAIL_PATH = 259;
+const MAX_THUMBNAIL_NAME = 255;
+
 export function GetThumbnailPath(filePath: FilePath, statInfo: Stats | ZipEntry): FilePath {
-  if (statInfo instanceof Stats) {
-    return filePath.with(
-      path.join(
-        '.cache',
-        'thumbnails',
-        `${filePath.path.replaceAll(path.sep, '-')}-${statInfo.ino}-${statInfo.mtimeMs}.webp`,
-      ),
-    );
+  const folder = path.join('.cache', 'thumbnails');
+  const version =
+    statInfo instanceof Stats ? `${statInfo.ino}-${statInfo.mtimeMs}` : `${statInfo.version}`;
+  const name = `${filePath.path.replaceAll(path.sep, '-')}-${version}.webp`;
+  const room = Math.min(
+    MAX_THUMBNAIL_NAME,
+    MAX_THUMBNAIL_PATH - filePath.with(folder).absolute.length - 1,
+  );
+  if (name.length <= room) {
+    return filePath.with(path.join(folder, name));
   }
 
-  return filePath.with(
-    path.join(
-      '.cache',
-      'thumbnails',
-      `${filePath.path.replaceAll(path.sep, '-')}-${statInfo.version}.webp`,
-    ),
-  );
+  // Too long: keep the end of the name, which says the most, and tell names apart by a hash
+  const suffix = `-${createHash('sha1').update(name).digest('hex').slice(0, 16)}.webp`;
+  const stem = name.slice(0, -'.webp'.length);
+  const kept = stem.slice(stem.length - Math.max(0, room - suffix.length));
+  return filePath.with(path.join(folder, `${kept}${suffix}`));
 }
 
 export async function GetAbsoluteThumbnailPathForFile(filePath: FilePath, statInfoParam?: Stats) {

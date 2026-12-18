@@ -6,8 +6,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { useApp } from 'renderer/contexts/AppContext';
 import { ProviderIcons } from 'renderer/scripts/bundles';
 import { ShowAppToaster } from 'renderer/scripts/toaster';
-import { Help, QueryKeys } from 'renderer/scripts/utils';
-import { LoginProvider } from 'shared/constants';
+import { getErrorMessage, Help, QueryKeys } from 'renderer/scripts/utils';
+import { downloadableProviders, LoginProvider } from 'shared/constants';
 
 interface Props {
   bundle: BundleInfo;
@@ -38,6 +38,43 @@ const Bundle = memo(
         });
       },
     });
+
+    const linkMutation = useMutation({
+      mutationKey: [QueryKeys.convert, bundle.id],
+      mutationFn: () => window.api.linkBundleToFolder(bundle.id),
+      onSuccess: (folder, v, r, context) => {
+        if (!folder) return;
+        context.client.invalidateQueries({ queryKey: [QueryKeys.bundles] });
+        ShowAppToaster({ message: `Linked ${bundle.name} to ${folder}`, intent: 'success' });
+      },
+      onError: (e) => {
+        ShowAppToaster({
+          message: `Failed to link bundle: ${getErrorMessage(e)}`,
+          intent: 'danger',
+        });
+      },
+    });
+
+    const unpackMutation = useMutation({
+      mutationKey: [QueryKeys.convert, bundle.id],
+      mutationFn: () => window.api.unpackUnityBundle(bundle.id),
+      onSuccess: (d, v, r, context) => {
+        context.client.invalidateQueries({ queryKey: [QueryKeys.bundles] });
+      },
+      onError: (e) => ShowAppToaster({ message: getErrorMessage(e), intent: 'danger' }),
+    });
+
+    const unityDownloadMutation = useMutation({
+      mutationKey: [QueryKeys.download, bundle.id],
+      mutationFn: () => window.api.downloadWithUnity(bundle.id),
+      onSuccess: (d, v, r, context) => {
+        context.client.invalidateQueries({ queryKey: [QueryKeys.bundles] });
+      },
+      onError: (e) => ShowAppToaster({ message: getErrorMessage(e), intent: 'danger' }),
+    });
+
+    const canDownload =
+      !!bundle.bundle?.sourceType && downloadableProviders.has(bundle.bundle.sourceType);
 
     const downloadMutation = useMutation({
       mutationKey: [QueryKeys.download, bundle.id],
@@ -87,7 +124,31 @@ const Bundle = memo(
                 disabled={isConverting}
                 onClick={() => convertToLocalBundleMutation.mutate()}
               />
-              <MenuItem icon="download" text="Download" disabled={isDownloading}>
+              <MenuItem
+                icon="folder-shared"
+                text="Link to Existing Folder"
+                disabled={isConverting}
+                onClick={() => linkMutation.mutate()}
+              />
+              {bundle.bundle?.sourceType === LoginProvider.Unity && (
+                <>
+                  <Tooltip content={Help.text.downloadWithUnity} hoverOpenDelay={Help.popUpDelay}>
+                    <MenuItem
+                      icon="download"
+                      text="Download with Unity"
+                      disabled={isDownloading}
+                      onClick={() => unityDownloadMutation.mutate()}
+                    />
+                  </Tooltip>
+                  <MenuItem
+                    icon="archive"
+                    text="Unpack Unity Package"
+                    disabled={isConverting}
+                    onClick={() => unpackMutation.mutate()}
+                  />
+                </>
+              )}
+              <MenuItem icon="download" text="Download" disabled={isDownloading || !canDownload}>
                 <Tooltip
                   content={Help.text.downloadBundleNonExtract}
                   hoverOpenDelay={Help.popUpDelay}
@@ -128,6 +189,14 @@ const Bundle = memo(
       [
         allowDelete,
         bundle.isVirtual,
+        bundle.bundle?.sourceType,
+        canDownload,
+        linkMutation,
+        unpackMutation,
+        unityDownloadMutation,
+        isDownloading,
+        downloadMutation,
+        bundle.bundle?.sourceUrl,
         convertToLocalBundleMutation,
         deleteMutation,
         handleView,

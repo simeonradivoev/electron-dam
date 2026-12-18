@@ -2,6 +2,7 @@ import ElectronStore from 'electron-store';
 import { LoginProvider, MainIpcGetter, StoreSchema } from 'shared/constants';
 import InstallFabImporter from './bundles/fab-importer';
 import InstallHumbleImporter from './bundles/humble-importer';
+import InstallItchImporter from './bundles/itch-importer';
 import InstallUnityImporter from './bundles/unity-importer';
 
 export default function InitializeAccounts(
@@ -13,11 +14,12 @@ export default function InitializeAccounts(
     humble: InstallHumbleImporter(store, database),
     fab: InstallFabImporter(store, database),
     unity: InstallUnityImporter(store, database),
+    itch: InstallItchImporter(store, database),
   };
 
   api.checkLogin = async (provider) => importers[provider].isLoggedIn();
   api.logout = async (provider) => importers[provider].logout();
-  api.login = async (provider) => importers[provider].login();
+  api.login = async (provider, credentials) => importers[provider].login(credentials);
 
   return importers;
 }

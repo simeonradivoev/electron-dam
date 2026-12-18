@@ -117,10 +117,12 @@ export function createOwnedAssetsWriter(
       return;
     }
 
-    if (bundle.sourceType !== provider || (!bundle.previewUrl && asset.previewUrl)) {
+    const missesTags = !bundle.tags?.length && !!asset.tags?.length;
+    if (bundle.sourceType !== provider || (!bundle.previewUrl && asset.previewUrl) || missesTags) {
       bundle.sourceType = provider;
       bundle.sourceId = asset.sourceId;
       bundle.previewUrl ||= asset.previewUrl;
+      if (missesTags) bundle.tags = asset.tags;
       virtualBundles.update(bundle);
     }
   };

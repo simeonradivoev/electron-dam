@@ -53,12 +53,22 @@ export enum LoginProvider {
   Humble = 'humble',
   Fab = 'fab',
   Unity = 'unity',
+  Itch = 'itch',
 }
 
 // Providers whose bundles can be downloaded from inside the app
-export const downloadableProviders: ReadonlySet<LoginProvider> = new Set([LoginProvider.Humble]);
+export const downloadableProviders: ReadonlySet<LoginProvider> = new Set([
+  LoginProvider.Humble,
+  LoginProvider.Itch,
+]);
+
+/** Stands for everything the user owns on itch.io, next to the ids of their collections */
+export const ITCH_OWNED_COLLECTION = 'owned';
 
 export const zipDelimiter = `.zip`;
+
+/** What can be downloaded. Only zip files can stay archives, the others are always extracted. */
+export const archiveExtensions = [zipDelimiter, '.rar', '.7z'];
 
 export const MetaFileExtension = 'dam';
 export const MetaFileExtensionWithDot = `.${MetaFileExtension}`;
@@ -148,7 +158,18 @@ export const channelsSchema = {
     createVirtualBundle: {} as ChannelGetter<VirtualBundle | undefined, [bundle: VirtualBundle]>,
     getHomeBundles: {} as ChannelGetter<HomePageBundles | undefined>,
     convertBundleToLocal: {} as ChannelGetter<boolean, [id: string]>,
-    downloadBundle: {} as ChannelGetter<void, [id: string, extract: boolean]>,
+    /** Returns the id of the folder bundle, or nothing when the user canceled */
+    linkBundleToFolder: {} as ChannelGetter<string | undefined, [id: string]>,
+    /** Packages Unity downloaded from the store */
+    getUnityPackages: {} as ChannelGetter<UnityPackageInfo[]>,
+    chooseUnityPackages: {} as ChannelGetter<UnityPackageInfo[]>,
+    /** Both return the ids of the new bundles, which are none when the user canceled */
+    unpackUnityPackages: {} as ChannelGetter<string[], [files: string[]]>,
+    unpackUnityBundle: {} as ChannelGetter<string[], [id: string]>,
+    /** Shows the package in Unity, waits for it to be downloaded and unpacks it */
+    downloadWithUnity: {} as ChannelGetter<string | undefined, [id: string]>,
+    /** Returns the id of the local bundle that replaces the virtual one */
+    downloadBundle: {} as ChannelGetter<string, [id: string, extract: boolean]>,
     moveBundle: {} as ChannelGetter<boolean, [oldPath: string, newPath: string]>,
     search: {} as ChannelGetter<
       { nodes: SearchEntryResult[]; count: number; pageSize: number },
@@ -173,10 +194,12 @@ export const channelsSchema = {
     getCacheSize: {} as ChannelGetter<number>,
     getHasUpdate: {} as ChannelGetter<VersionCheck | null>,
     updateAndRestart: {} as ChannelGetter<void>,
-    login: {} as ChannelGetter<void, [provider: LoginProvider]>,
+    /** Stores without their own login page take credentials, such as an API key */
+    login: {} as ChannelGetter<void, [provider: LoginProvider, credentials?: string]>,
     logout: {} as ChannelGetter<void, [provider: LoginProvider]>,
     checkLogin: {} as ChannelGetter<boolean, [provider: LoginProvider]>,
-    importBundles: {} as ChannelGetter<void, [provider: LoginProvider]>,
+    importBundles: {} as ChannelGetter<void, [provider: LoginProvider, options?: ImportOptions]>,
+    getImportCollections: {} as ChannelGetter<ImportCollection[], [provider: LoginProvider]>,
     getMcpStatus: {} as ChannelGetter<McpStatus>,
     resetMcpToken: {} as ChannelGetter<void>,
     getSoundSearchStatus: {} as ChannelGetter<SoundSearchStatus>,
@@ -334,6 +357,15 @@ export const Options = {
     type: 'enum',
     category: OptionCategory.Metadata,
   },
+  unityRemoveDownloads: {
+    label: 'Clean Up Unity Downloads',
+    subLabel: "Move Unity's copy of a package to the Recycle Bin once it's unpacked",
+    description:
+      "Only packages in Unity's download folder. Unity's Package Manager then shows them as not downloaded.",
+    schema: z.boolean().default(true),
+    type: 'bool',
+    category: OptionCategory.General,
+  },
   mcpEnabled: {
     label: 'MCP Server',
     subLabel: 'Let AI agents on this computer search the project',
@@ -383,6 +415,8 @@ export const StoreSchemaZod = z
     /** Set by settings migrations, has to be here to not be dropped when the store is read */
     settingsVersion: z.number().optional(),
     mcpToken: z.string().optional(),
+    /** Encrypted with safeStorage */
+    itchApiKey: z.string().optional(),
     /** Paused means the user stopped it, so it only continues when they start it again */
     soundSearch: z.enum(['off', 'on', 'paused']).default('off'),
     windowSize: z

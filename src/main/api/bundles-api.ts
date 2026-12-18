@@ -3,14 +3,17 @@ import { spawn } from 'child_process';
 import { createWriteStream } from 'fs';
 import { readFile, mkdir, rename, stat, rm, copyFile } from 'fs/promises';
 import path, { normalize } from 'path';
+import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
-import { dialog, BrowserWindow, shell, Notification, session } from 'electron';
+import { ReadableStream } from 'stream/web';
+import { app, dialog, BrowserWindow, shell, Notification, session } from 'electron';
 import log from 'electron-log';
 import Store from 'electron-store';
 import JSZip from 'jszip';
 import Loki from 'lokijs';
 import StreamZip from 'node-stream-zip';
 import sharp from 'sharp';
+import { v4 } from 'uuid';
 import z from 'zod/v3';
 import {
   BundleMetaFile,
@@ -20,8 +23,10 @@ import {
   LoginProvider,
   zipDelimiter,
   AnyMetadataChanges,
+  archiveExtensions,
 } from '../../shared/constants';
 import { addTask } from '../managers/task-manager';
+import { renameWithRetry } from '../storage/json-file';
 import {
   ensureForwardPath,
   FilePath,
@@ -30,7 +35,23 @@ import {
   getZipParentFs,
   ignoredFilesMatch,
   mkdirs,
+  toFileName,
 } from '../util';
+import extractArchive from './bundles/archive';
+import {
+  categoryToTags,
+  findUnityDownloads,
+  getUnityDownloadsDirs,
+  getUnityEditorLink,
+  getUnityProductId,
+  readUnityPackageInfo,
+  removeUnityDownload,
+  removeUnityMetaFiles,
+  UNITY_EDITOR_PROTOCOL,
+  UNITY_URL,
+  unpackUnityPackage,
+  waitForUnityDownload,
+} from './bundles/unity-package';
 import {
   findBundlePath,
   forAllAssetsInProject,
@@ -45,6 +66,7 @@ import {
   resolveAssetPath,
   writeMetadata,
 } from './file-system-api';
+import { getSetting } from './settings';
 
 interface MetadataIssues {
   missingDescription: boolean;
@@ -52,6 +74,50 @@ interface MetadataIssues {
   canGenerateEmbeddings: boolean;
   missingEmbeddings: boolean;
   hasBundle: boolean;
+}
+
+async function downloadFile(
+  { url, headers }: BundleDownload,
+  destination: string,
+  signal: AbortSignal,
+  progress: ProgressReporter,
+) {
+  const response = await fetch(url, { signal, headers });
+  if (!response.ok || !response.body) {
+    throw new Error(`Download failed with status ${response.status}`);
+  }
+
+  const size = Number(response.headers.get('content-length'));
+  let received = 0;
+  const counter = new Transform({
+    transform(chunk, encoding, callback) {
+      received += chunk.length;
+      if (size) progress(Math.min(1, received / size));
+      callback(null, chunk);
+    },
+  });
+  await pipeline(
+    Readable.fromWeb(response.body as ReadableStream),
+    counter,
+    createWriteStream(destination),
+    { signal },
+  );
+}
+
+/** Saves the store's image into the folder. The bundle is still fine without one, so it can fail. */
+async function savePreview(previewUrl: string, folder: FilePath, signal: AbortSignal) {
+  if (previewTypes.some((type) => pathExistsSync(folder.join(`Preview${type}`)))) return;
+  try {
+    const response = await fetch(previewUrl, {
+      signal: AbortSignal.any([AbortSignal.timeout(10000), signal]),
+    });
+    if (!response.ok) throw new Error(`Status ${response.status}`);
+    const data = await response.arrayBuffer();
+    await sharp(data).webp().toFile(folder.join('Preview.webp').absolute);
+  } catch (error) {
+    signal.throwIfAborted();
+    log.warn(`Could not save the preview ${previewUrl}`, error);
+  }
 }
 
 export async function checkMetadataIssues(projectDir: string, node: FileTreeNode) {
@@ -280,7 +346,7 @@ export async function convertBundleToLocal(
     return false;
   }
 
-  const sanitizedBundleName = virtualBundle.name.replace(/[<>:"/\\|?*]/g, '_');
+  const sanitizedBundleName = toFileName(virtualBundle.name);
   const destinationPath = path.join(projectDir, sanitizedBundleName);
 
   return addTask(`Convert ${virtualBundle.name}`, async (signal) => {
@@ -523,6 +589,243 @@ export default function InitializeBundlesApi(
     });
   }
 
+  /** Moves what is known about a virtual bundle to its local folder, and removes the virtual one */
+  async function moveToFolder(
+    virtualBundle: VirtualBundle & LokiObj,
+    folder: FilePath,
+    signal: AbortSignal,
+  ) {
+    if (virtualBundle.previewUrl) await savePreview(virtualBundle.previewUrl, folder, signal);
+    signal.throwIfAborted();
+
+    await createBundle(folder);
+    await operateOnMetadata(folder, async (meta) => {
+      const fields: Partial<typeof virtualBundle> = { ...virtualBundle };
+      delete fields.id;
+      delete fields.$loki;
+      delete fields.meta;
+      const { tags = [], sourceUrl, sourceId, sourceType } = meta;
+      // The folder can be a bundle already, so only fill in what it doesn't have
+      const own = Object.entries(meta).filter(([, value]) => value !== undefined && value !== '');
+      Object.assign(meta, fields, Object.fromEntries(own));
+      meta.tags = Array.from(new Set([...tags, ...(virtualBundle.tags ?? [])]));
+      // These belong together, and are what the user is linking the folder to
+      const source = virtualBundle.sourceUrl ? virtualBundle : { sourceUrl, sourceId, sourceType };
+      meta.sourceUrl = source.sourceUrl;
+      meta.sourceId = source.sourceId;
+      meta.sourceType = source.sourceType;
+      return true;
+    });
+    virtualBundles.findAndRemove({ id: virtualBundle.id });
+  }
+
+  /** Turns a folder that is already in the project into the local version of a virtual bundle */
+  async function linkBundleToFolder(id: string): Promise<string | undefined> {
+    const virtualBundle = virtualBundles.findOne({ id });
+    if (!virtualBundle) throw new Error(`Could not find virtual bundle with ID ${id}`);
+    const projectDir = getProjectDir(store);
+    if (!projectDir) throw new Error('Project Directory Not Set');
+
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: `Choose the folder of ${virtualBundle.name}`,
+      properties: ['openDirectory'],
+      defaultPath: projectDir,
+    });
+    if (canceled || filePaths.length === 0) return undefined;
+
+    const folder = new FilePath(projectDir, path.relative(projectDir, filePaths[0]));
+    if (!folder.path || path.isAbsolute(folder.path) || folder.path.split(path.sep)[0] === '..') {
+      throw new Error('Choose a folder inside the project');
+    }
+    const parent = await searchParentBundle(folder);
+    if (parent && parent.directory !== folder.path) {
+      throw new Error(`The folder is already part of the bundle ${parent.name}`);
+    }
+
+    return addTask(`Link ${virtualBundle.name}`, async (abort) => {
+      await moveToFolder(virtualBundle, folder, abort);
+      return folder.path;
+    });
+  }
+
+  async function getUnityPackages(): Promise<UnityPackageInfo[]> {
+    const getProductId = (b: BundleInfo) => getUnityProductId(b.bundle.sourceUrl ?? '');
+    const inLibrary = new Set((await getBundles(store)).map(getProductId));
+    return (await findUnityDownloads()).map((p) => ({
+      ...p,
+      inLibrary: !!p.productId && inLibrary.has(p.productId),
+    }));
+  }
+
+  async function chooseUnityPackages(title = 'Choose Unity packages', multiple = true) {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title,
+      defaultPath: (await getUnityDownloadsDirs())[0],
+      properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
+      filters: [{ name: 'Unity Packages', extensions: ['unitypackage'] }],
+    });
+    return canceled ? [] : Promise.all(filePaths.map(readUnityPackageInfo));
+  }
+
+  /** Asks where packages go, which has to be a folder of the project outside of other bundles */
+  async function chooseUnpackDestination(projectDir: string) {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Choose where to unpack to',
+      properties: ['createDirectory', 'openDirectory'],
+      defaultPath: projectDir,
+    });
+    if (canceled || filePaths.length === 0) return undefined;
+
+    const destination = new FilePath(projectDir, path.relative(projectDir, filePaths[0]));
+    if (path.isAbsolute(destination.path) || destination.path.split(path.sep)[0] === '..') {
+      throw new Error('Choose a folder inside the project');
+    }
+    const parent = await searchParentBundle(destination);
+    if (parent) throw new Error(`The folder is already part of the bundle ${parent.name}`);
+    return destination;
+  }
+
+  /** @param target The virtual bundle the package is for, by default the one of the same product */
+  async function unpackPackage(
+    info: UnityPackageInfo,
+    destination: FilePath,
+    target: (VirtualBundle & LokiObj) | undefined,
+    abort: AbortSignal,
+    progress: ProgressReporter,
+  ) {
+    const { projectDir } = destination;
+    const virtualBundle =
+      target ??
+      virtualBundles
+        .find()
+        .find((b) => info.productId && getUnityProductId(b.sourceUrl ?? '') === info.productId);
+
+    const folder = destination.join(toFileName(virtualBundle?.name ?? info.name));
+    if (pathExistsSync(folder)) throw new Error(`${folder.path} already exists`);
+    const workDir = path.join(projectDir, '.cache', `unpack-${v4()}`);
+    await unpackUnityPackage(info.path, workDir, folder.absolute, abort, progress);
+
+    if (virtualBundle) {
+      await moveToFolder(virtualBundle, folder, abort);
+    } else {
+      await createBundle(folder);
+    }
+    await operateOnMetadata(folder, async (meta) => {
+      if (info.productId) {
+        meta.sourceUrl ||= `${UNITY_URL}/packages/slug/${info.productId}`;
+        meta.sourceType ||= LoginProvider.Unity;
+      }
+      if (info.publisher) meta.description ||= `By ${info.publisher}`;
+      if (!meta.tags?.length) meta.tags = categoryToTags(info.category);
+      return true;
+    });
+
+    // Unity's Package Manager then shows it as not downloaded, and it no longer takes up space
+    if (getSetting(store, 'unityRemoveDownloads')) {
+      await removeUnityDownload(info.path).catch((error) =>
+        log.warn(`Could not move ${info.path} to the Recycle Bin`, error),
+      );
+    }
+    return folder.path;
+  }
+
+  async function unpackPackages(packages: UnityPackageInfo[], target?: VirtualBundle & LokiObj) {
+    const projectDir = getProjectDir(store);
+    if (!projectDir) throw new Error('Project Directory Not Set');
+    if (packages.length === 0) return [];
+
+    const destination = await chooseUnpackDestination(projectDir);
+    if (!destination) return [];
+
+    return addTask(
+      'Unpacking Unity Packages',
+      async (abort, progress) => {
+        const unpacked: string[] = [];
+        const errors: string[] = [];
+        for (let i = 0; i < packages.length; i += 1) {
+          const { name } = packages[i];
+          try {
+            const id = await unpackPackage(packages[i], destination, target, abort, (p) =>
+              progress((i + p) / packages.length, name),
+            );
+            unpacked.push(id);
+          } catch (error) {
+            abort.throwIfAborted();
+            log.error(`Could not unpack ${packages[i].path}`, error);
+            errors.push(`${name}: ${error instanceof Error ? error.message : error}`);
+          }
+        }
+        // The others were unpacked all the same
+        if (errors.length > 0) throw new Error(`Could not unpack ${errors.join(', ')}`);
+        return unpacked;
+      },
+      { icon: 'archive' },
+    );
+  }
+
+  async function unpackUnityBundle(id: string) {
+    const virtualBundle = virtualBundles.findOne({ id });
+    if (!virtualBundle) throw new Error(`Could not find virtual bundle with ID ${id}`);
+
+    const productId = getUnityProductId(virtualBundle.sourceUrl ?? '');
+    const downloaded = (await findUnityDownloads()).find(
+      (p) => productId && p.productId === productId,
+    );
+    const title = `Unity hasn't downloaded ${virtualBundle.name}, choose its package`;
+    const packages = downloaded ? [downloaded] : await chooseUnityPackages(title, false);
+    return unpackPackages(packages, virtualBundle);
+  }
+
+  /**
+   * The Asset Store's terms forbid downloading from it with anything but Unity. So this shows the
+   * package in Unity's Package Manager, where the user downloads it, and unpacks it once it's there.
+   * @returns The new bundle
+   */
+  async function downloadWithUnity(id: string) {
+    const projectDir = getProjectDir(store);
+    if (!projectDir) throw new Error('Project Directory Not Set');
+    const virtualBundle = virtualBundles.findOne({ id });
+    if (!virtualBundle) throw new Error(`Could not find virtual bundle with ID ${id}`);
+    const productId = getUnityProductId(virtualBundle.sourceUrl ?? '');
+    if (!productId) throw new Error(`${virtualBundle.name} has no Asset Store page`);
+
+    // Asked first, so that nothing is left to do once Unity is done
+    const destination = await chooseUnpackDestination(projectDir);
+    if (!destination) return undefined;
+    const folder = destination.join(toFileName(virtualBundle.name));
+    if (pathExistsSync(folder)) throw new Error(`${folder.path} already exists`);
+
+    const downloaded = (await findUnityDownloads()).find((p) => p.productId === productId);
+    if (!downloaded) {
+      if (!app.getApplicationNameForProtocol(UNITY_EDITOR_PROTOCOL)) {
+        throw new Error(
+          "Unity isn't set up to open Asset Store links. Install the Unity Editor, or download the package in Unity and use Unpack Unity Package.",
+        );
+      }
+      await shell.openExternal(getUnityEditorLink(productId));
+    }
+
+    return addTask(
+      `Downloading ${virtualBundle.name} with Unity`,
+      async (abort, progress) => {
+        let info = downloaded;
+        if (!info) {
+          progress(0, 'Waiting for Unity to download it');
+          // Nobody may be there to click it, which shouldn't keep the task forever
+          const timeout = AbortSignal.any([abort, AbortSignal.timeout(60 * 60 * 1000)]);
+          info = await waitForUnityDownload(productId, timeout).catch((error) => {
+            abort.throwIfAborted();
+            throw timeout.aborted ? new Error('Unity did not download it within an hour') : error;
+          });
+        }
+        return unpackPackage(info, destination, virtualBundle, abort, (p) =>
+          progress(p, 'Unpacking'),
+        );
+      },
+      { icon: 'download', subject: id },
+    );
+  }
+
   async function moveBundle(oldPath: string, newPath: string): Promise<boolean> {
     // 1. Verify newPath doesn't exist
     if (await stat(newPath).catch(() => false)) {
@@ -573,101 +876,118 @@ export default function InitializeBundlesApi(
     }
 
     return addTask(
-      'Downloading Bundle',
+      `Downloading ${virtualBundle.name}`,
       async (abort, progress) => {
-        const downloadRaw = await getDownload(virtualBundle);
-        const downloadURL = new URL(downloadRaw);
-        if (!downloadURL.pathname.toLocaleLowerCase().endsWith(zipDelimiter)) {
+        const download = await getDownload(virtualBundle, abort);
+        const extension = path.extname(download.fileName).toLowerCase();
+        if (!archiveExtensions.includes(extension)) {
           throw new Error(
-            `Download ${downloadURL.href} format not supported. Only zip files supported`,
+            `Download ${download.fileName} format not supported. Only ${archiveExtensions.join(', ')} files are supported`,
           );
         }
+        // Other archives can't be opened as bundles
+        const isExtracted = extract || extension !== zipDelimiter;
 
-        progress(0.1);
-        const response = await fetch(downloadURL, { signal: abort });
+        // Downloads can run at the same time, so they can't share a file
+        const downloadPath = new FilePath(projectDir, `.cache/download-${v4()}${extension}`);
         mkdirs(new FilePath(projectDir, '.cache'));
-        const downloadAbsolutePath = path.join(projectDir, '.cache', `download${zipDelimiter}`);
-        const fileStream = createWriteStream(downloadAbsolutePath);
         try {
-          const arrayBuffer = await response.arrayBuffer();
-          fileStream.write(Buffer.from(arrayBuffer));
-        } finally {
-          fileStream.close();
-        }
+          await downloadFile(download, downloadPath.absolute, abort, (p) =>
+            progress(p * 0.6, 'Downloading'),
+          );
 
-        progress(0.5);
-        const filePath = filePaths[0];
-        if (!filePath.startsWith(normalize(projectDir))) {
-          throw new Error('Path is not in project');
-        }
-
-        const localPath = filePath.substring(projectDir.length + 1);
-        const destinationPath = new FilePath(projectDir, localPath);
-        const existantBundle = await findBundlePath(destinationPath);
-        const existantParentBundle = await searchParentBundle(destinationPath);
-
-        if (existantBundle || existantParentBundle) {
-          throw new Error('Bundle Already exists');
-        }
-
-        await mkdir(filePath, { recursive: true });
-        progress(0.6);
-
-        let bundlePath = destinationPath;
-
-        if (extract) {
-          const zip = new StreamZip.async({ file: downloadAbsolutePath });
-          bundlePath = destinationPath.join(virtualBundle.name);
-          await zip.extract(null, bundlePath.absolute);
-          zip.close();
-          await rm(downloadAbsolutePath);
-          await createBundle(bundlePath);
-        } else {
-          bundlePath = destinationPath.join(`${virtualBundle.name}${zipDelimiter}`);
-          await rename(downloadAbsolutePath, bundlePath.absolute);
-          await createBundle(bundlePath);
-        }
-
-        progress(0.8);
-
-        await operateOnMetadata(bundlePath, async (meta) => {
-          meta.description = virtualBundle.description;
-          meta.sourceUrl = virtualBundle.sourceUrl;
-          meta.tags = virtualBundle.tags;
-          if (virtualBundle.previewUrl && extract) {
-            const res = await fetch(virtualBundle.previewUrl!, {
-              signal: AbortSignal.any([AbortSignal.timeout(10000), abort]),
-            });
-            const data = await res.arrayBuffer();
-            await sharp(data).webp().toFile(bundlePath.join('Preview.webp').absolute);
+          const filePath = filePaths[0];
+          if (!filePath.startsWith(normalize(projectDir))) {
+            throw new Error('Path is not in project');
           }
-          meta.sourceId = virtualBundle.sourceId;
-          meta.sourceType = virtualBundle.sourceType;
-          return true;
-        });
-        virtualBundles.remove(virtualBundle.$loki);
-        progress(1);
+
+          const localPath = filePath.substring(projectDir.length + 1);
+          const destinationPath = new FilePath(projectDir, localPath);
+          const existantBundle = await findBundlePath(destinationPath);
+          const existantParentBundle = await searchParentBundle(destinationPath);
+
+          if (existantBundle || existantParentBundle) {
+            throw new Error('Bundle Already exists');
+          }
+
+          await mkdir(filePath, { recursive: true });
+          const fileName = toFileName(virtualBundle.name);
+          let bundlePath = destinationPath;
+
+          if (isExtracted) {
+            bundlePath = destinationPath.join(fileName);
+            if (pathExistsSync(bundlePath)) throw new Error(`${bundlePath.path} already exists`);
+            // Only appears once it's complete, as files that keep coming slow the file watcher down
+            const extractPath = path.join(projectDir, '.cache', `extract-${v4()}`);
+            try {
+              await mkdir(extractPath, { recursive: true });
+              await extractArchive(downloadPath.absolute, extractPath, abort, (p) =>
+                progress(0.6 + p * 0.35, 'Extracting'),
+              );
+              // Packs made from Unity projects have them beside everything
+              await removeUnityMetaFiles(extractPath, abort);
+              await renameWithRetry(extractPath, bundlePath.absolute);
+            } finally {
+              await rm(extractPath, { recursive: true, force: true, maxRetries: 3 });
+            }
+            await createBundle(bundlePath);
+          } else {
+            bundlePath = destinationPath.join(`${fileName}${zipDelimiter}`);
+            if (pathExistsSync(bundlePath)) {
+              throw new Error(`${bundlePath.path} already exists`);
+            }
+            await rename(downloadPath.absolute, bundlePath.absolute);
+            await createBundle(bundlePath);
+          }
+
+          progress(0.95, 'Saving');
+
+          await operateOnMetadata(bundlePath, async (meta) => {
+            meta.description = virtualBundle.description;
+            meta.sourceUrl = virtualBundle.sourceUrl;
+            meta.tags = virtualBundle.tags;
+            if (virtualBundle.previewUrl && isExtracted) {
+              await savePreview(virtualBundle.previewUrl, bundlePath, abort);
+            }
+            meta.sourceId = virtualBundle.sourceId;
+            meta.sourceType = virtualBundle.sourceType;
+            return true;
+          });
+          virtualBundles.remove(virtualBundle.$loki);
+          progress(1);
+          return bundlePath.path;
+        } finally {
+          await rm(downloadPath.absolute, { force: true });
+        }
       },
-      { icon: 'download' },
+      { icon: 'download', subject: id },
     );
   }
 
   api.updateBundle = updateBundle;
-  api.importBundles = async (type) => {
+  api.importBundles = async (type, options) => {
     const importer = importers[type];
     if (importer) {
       return addTask('Importing Bundles', async (abort, progress) =>
-        importer.import(abort, progress),
+        importer.import(abort, progress, options),
       );
     }
     throw new Error(`No Importer of type ${type}`);
   };
+  api.getImportCollections = async (type) => importers[type]?.getCollections?.() ?? [];
   api.getBundles = () => getBundles(store, virtualBundles);
   api.getHomeBundles = getHomeBundles;
   api.createVirtualBundle = createVirtualBundle;
   api.getBundle = getBundle;
   api.deleteBundle = deleteBundle;
   api.convertBundleToLocal = (id) => convertBundleToLocal(store, db, id);
+  api.linkBundleToFolder = linkBundleToFolder;
+  api.getUnityPackages = getUnityPackages;
+  api.chooseUnityPackages = () => chooseUnityPackages();
+  api.unpackUnityPackages = async (files) =>
+    unpackPackages(await Promise.all(files.map(readUnityPackageInfo)));
+  api.unpackUnityBundle = unpackUnityBundle;
+  api.downloadWithUnity = downloadWithUnity;
   api.downloadBundle = (id, extract) => downloadBundle(id, extract);
   api.moveBundle = (oldP, newP) =>
     moveBundle(resolveAssetPath(store, normalize(oldP)), resolveAssetPath(store, normalize(newP)));

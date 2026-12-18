@@ -12,7 +12,9 @@ I created this app because I got to a point where I had a ton of assets accumula
 * HTML5 Video playback
 * Importing bundles from:
   * Humble Bundle
+  * itch.io (everything you own, or the collections you choose, without games unless you include them). Downloads can be zip, rar or 7z archives. The `.meta` files Unity keeps beside everything in a project are left out when they are extracted. It needs an [API key](https://itch.io/user/settings/api-keys) of your account, entered in Settings > Accounts
   * Fab and the Unity Asset Store (lists what you own, downloads stay in their own apps)
+  * Unity packages (`.unitypackage`), either those Unity has already downloaded or files you choose. They are unpacked into folders, without Unity. "Download with Unity" on a Unity bundle opens it in Unity's Package Manager; once you download it there, it's unpacked into the bundle. Afterwards Unity's copy is moved to the Recycle Bin, unless you turn off *Clean Up Unity Downloads* in the settings. The app looks for Unity's downloads in the folder set under My Assets in Unity's preferences, and in the default one
 * Audio Preview with visualization
 * Easy Metadata Fetching with Ollama support
 * Light/Dark Mode using [Blueprint JS](https://blueprintjs.com/)
@@ -22,7 +24,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Filtering bundles by type, store and tags
 * Finding sounds by what they sound like
 * Stats and sorting
-* Virtual Bundles
+* Virtual Bundles, which can be linked to a folder you already have
 * Compressed bundle Support
 * Asset exporting
 * Local MCP server so AI agents can find assets

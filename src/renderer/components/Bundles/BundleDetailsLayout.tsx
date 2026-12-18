@@ -6,12 +6,14 @@ import {
   NavbarDivider,
   NavbarGroup,
   NavbarHeading,
+  NonIdealState,
   Spinner,
   Tab,
   TabId,
   Tabs,
 } from '@blueprintjs/core';
-import { QueryObserverResult, useQuery } from '@tanstack/react-query';
+import { useMutationState, useQuery } from '@tanstack/react-query';
+import { normalize } from 'pathe';
 import { useEffect, useRef } from 'react';
 import { Outlet, useBlocker, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { useApp } from 'renderer/contexts/AppContext';
@@ -36,6 +38,17 @@ function BundleDetailsLayout() {
     queryFn: () => window.api.getBundle(idParam!),
   });
   const navigate = useNavigate();
+
+  // A downloaded bundle gets another id, as a folder or archive replaces the virtual one
+  const replacement = useMutationState({
+    filters: { mutationKey: [QueryKeys.download, idParam], status: 'success' },
+    select: (mutation) => mutation.state.data as string,
+  }).at(-1);
+  useEffect(() => {
+    if (replacement) {
+      navigate(`/bundles/info/${encodeURIComponent(normalize(replacement))}`, { replace: true });
+    }
+  }, [navigate, replacement]);
 
   const handleReturn = () => {
     navigate('/bundles');
@@ -77,6 +90,14 @@ function BundleDetailsLayout() {
         </Tabs>
         <div ref={previewRef} id="preview-bundle-tab-panel">
           {isBundlePending && <Spinner />}
+          {!isBundlePending && !bundle && (
+            <NonIdealState
+              icon="box"
+              title="Bundle not found"
+              description="It may have been moved, deleted or replaced."
+              action={<Button icon="projects" text="All bundles" onClick={handleReturn} />}
+            />
+          )}
           {!isBundlePending &&
             !!bundle &&
             (tabParam === 'edit' ? (

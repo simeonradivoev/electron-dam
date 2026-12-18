@@ -722,6 +722,9 @@ function setupFileWatch(api: MainIpcCallbacks, projectDir: string) {
     persistent: true,
     ignoreInitial: true,
     awaitWriteFinish: true,
+    ignored: (p: string) =>
+      // Only the app writes there, often many files at once, and watching them slows that down
+      ['.cache', '.dam-backup'].includes(path.relative(projectDir, p).split(path.sep)[0]),
   });
 
   watcher

@@ -78,6 +78,7 @@ export function addTask<T>(
       blocking: options?.blocking,
       icon: options?.icon,
       silent: options?.silent,
+      subject: options?.subject,
     },
     userData: options?.userData,
     hash: 0,

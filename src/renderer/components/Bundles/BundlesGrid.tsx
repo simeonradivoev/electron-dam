@@ -18,16 +18,19 @@ import { keepPreviousData, useIsMutating, useMutation, useQuery } from '@tanstac
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { normalize } from 'pathe';
 import { Key, useEffect, useMemo, useRef, useState } from 'react';
-import { SiHumblebundle, SiItchdotio } from 'react-icons/si';
+import { SiHumblebundle } from 'react-icons/si';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from 'renderer/contexts/AppContext';
 import { BundleFilters, emptyBundleFilters, filterBundles } from 'renderer/scripts/bundle-filters';
 import { ProviderIcons } from 'renderer/scripts/bundles';
-import { QueryKeys } from 'renderer/scripts/utils';
+import { ShowAppToaster } from 'renderer/scripts/toaster';
+import { getErrorMessage, QueryKeys } from 'renderer/scripts/utils';
 import { LoginProvider } from 'shared/constants';
 import { useSessionStorage } from 'usehooks-ts';
 import Bundle from './Bundle';
 import { BundleFilterMenu, BundleFilterSummary } from './BundleFilterMenu';
+import ImportCollectionsDialog from './ImportCollectionsDialog';
+import UnityPackagesDialog from './UnityPackagesDialog';
 
 function BundlesGrid() {
   const { projectDirectory } = useApp();
@@ -40,9 +43,19 @@ function BundlesGrid() {
   const parentRef = useRef<HTMLDivElement>(null);
   const [parentWidth, setParentWidth] = useState<number | undefined>(undefined);
   const isImporting = useIsMutating({ mutationKey: ['import'] }) > 0;
+  const [isChoosingCollections, setIsChoosingCollections] = useState(false);
+  const [isChoosingPackages, setIsChoosingPackages] = useState(false);
+  const unpackMutation = useMutation({
+    mutationKey: ['import'],
+    mutationFn: (files: string[]) => window.api.unpackUnityPackages(files),
+    onSettled: (data, error, vars, result, context) => {
+      context.client.invalidateQueries({ queryKey: [QueryKeys.bundles, projectDirectory] });
+    },
+  });
   const importMutation = useMutation({
     mutationKey: ['import'],
-    mutationFn: (provider: LoginProvider) => window.api.importBundles(provider),
+    mutationFn: ({ provider, options }: { provider: LoginProvider; options?: ImportOptions }) =>
+      window.api.importBundles(provider, options),
     // Also after errors, some bundles could have been imported by then
     onSettled: (data, error, vars, result, context) => {
       context.client.invalidateQueries({ queryKey: [QueryKeys.bundles, projectDirectory] });
@@ -191,22 +204,27 @@ function BundlesGrid() {
                 <MenuItem
                   icon={<SiHumblebundle />}
                   text="Humble Bundles"
-                  onClick={() => importMutation.mutate(LoginProvider.Humble)}
+                  onClick={() => importMutation.mutate({ provider: LoginProvider.Humble })}
                 />
                 <MenuItem
                   icon={ProviderIcons.fab}
                   text="Fab"
-                  onClick={() => importMutation.mutate(LoginProvider.Fab)}
+                  onClick={() => importMutation.mutate({ provider: LoginProvider.Fab })}
                 />
                 <MenuItem
                   icon={ProviderIcons.unity}
                   text="Unity Asset Store"
-                  onClick={() => importMutation.mutate(LoginProvider.Unity)}
+                  onClick={() => importMutation.mutate({ provider: LoginProvider.Unity })}
                 />
                 <MenuItem
-                  icon={<SiItchdotio />}
-                  text="Itch.io"
-                  onClick={() => importMutation.mutate(LoginProvider.Humble)}
+                  icon={ProviderIcons.itch}
+                  text="itch.io..."
+                  onClick={() => setIsChoosingCollections(true)}
+                />
+                <MenuItem
+                  icon="archive"
+                  text="Unity Packages..."
+                  onClick={() => setIsChoosingPackages(true)}
                 />
               </Menu>
             }
@@ -220,6 +238,25 @@ function BundlesGrid() {
               Import
             </Button>
           </Popover>
+          <ImportCollectionsDialog
+            isOpen={isChoosingCollections}
+            onClose={() => setIsChoosingCollections(false)}
+            onImport={(options) => {
+              setIsChoosingCollections(false);
+              importMutation.mutate({ provider: LoginProvider.Itch, options });
+            }}
+          />
+          <UnityPackagesDialog
+            isOpen={isChoosingPackages}
+            onClose={() => setIsChoosingPackages(false)}
+            onUnpack={(files) => {
+              setIsChoosingPackages(false);
+              unpackMutation.mutate(files, {
+                onError: (e) =>
+                  ShowAppToaster({ message: getErrorMessage(e), intent: 'danger', timeout: 10000 }),
+              });
+            }}
+          />
         </NavbarGroup>
         <NavbarGroup align="right">
           <InputGroup

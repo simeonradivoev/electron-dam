@@ -226,7 +226,13 @@ declare global {
     /** What the task is doing right now */
     detail?: string;
     error?: string;
-    options: { blocking?: boolean; silent?: boolean; icon?: IconName };
+    options: {
+      blocking?: boolean;
+      silent?: boolean;
+      icon?: IconName;
+      /** Id of what it works on, so that its progress can be shown there too */
+      subject?: string;
+    };
     userData?: any;
   }
 
@@ -271,12 +277,50 @@ declare global {
   }
 
   export interface BundleImporter {
-    import: (abort?: AbortSignal, progress?: ProgressReporter) => Promise<void>;
+    import: (
+      abort?: AbortSignal,
+      progress?: ProgressReporter,
+      options?: ImportOptions,
+    ) => Promise<void>;
     isLoggedIn: () => Promise<boolean>;
-    login: () => Promise<void>;
+    login: (credentials?: string) => Promise<void>;
     logout: () => Promise<void>;
+    // Only for stores that let the user choose what to import
+    getCollections?: () => Promise<ImportCollection[]>;
     // Only for providers in downloadableProviders
-    getDownload?: (bundle: VirtualBundle) => Promise<string>;
+    getDownload?: (bundle: VirtualBundle, abort?: AbortSignal) => Promise<BundleDownload>;
+  }
+
+  export interface BundleDownload {
+    url: string;
+    /** The URL doesn't always end with it */
+    fileName: string;
+    headers?: Record<string, string>;
+  }
+
+  export interface UnityPackageInfo {
+    path: string;
+    name: string;
+    size: number;
+    /** Only packages of the store have one */
+    productId?: string;
+    publisher?: string;
+    category?: string;
+    version?: string;
+    /** There is a folder or archive with it in the project already */
+    inLibrary?: boolean;
+  }
+
+  export interface ImportCollection {
+    id: string;
+    name: string;
+    count?: number;
+  }
+
+  export interface ImportOptions {
+    /** Ids of the collections to import, or everything the user owns when missing */
+    collections?: string[];
+    includeGames?: boolean;
   }
 
   type MatchingKeys<Source, Value> = {

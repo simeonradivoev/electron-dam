@@ -25,9 +25,19 @@ const configuration: webpack.Configuration = {
 
   target: 'electron-main',
 
+  // Electron reads any path with .asar in it as an archive, and throws on asset files that end with
+  // it where nothing can catch it. The file watcher must see them as the files they are.
+  externals: [
+    ({ context, request }, callback) =>
+      request === 'fs' && /[\\/]node_modules[\\/](chokidar|readdirp)([\\/]|$)/.test(context ?? '')
+        ? callback(undefined, 'commonjs original-fs')
+        : callback(),
+  ],
+
   entry: {
     main: path.join(webpackPaths.srcMainPath, 'main.ts'),
     'sound-worker': path.join(webpackPaths.srcMainPath, 'sound-worker.ts'),
+    'archive-worker': path.join(webpackPaths.srcMainPath, 'archive-worker.ts'),
   },
 
   output: {

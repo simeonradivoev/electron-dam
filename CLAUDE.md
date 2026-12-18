@@ -27,7 +27,7 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. `ASSETSTORE_CACHE_PATH` keeps them away from Unity's real downloads. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
@@ -45,12 +45,13 @@ src/
     audio.ts              decode, mix down and resample audio
     audio-facts.ts        measurements that describe a sound to agents
     sound-worker.ts       separate process that runs CLAP, its own webpack entry
+    archive-worker.ts     separate process that extracts archives with 7-Zip (7z-wasm), also an entry
     util.ts               FilePath, getProjectDir, ignore/support matchers, async helpers
     api/                  feature modules, each exporting Initialize*Api
       types.d.ts          global ambient types (FileTreeNode, BundleInfo, Task, ...)
       file-system-api.ts  traversal, metadata files, zip entries, chokidar watcher, index registry
       bundles-api.ts      bundle CRUD, download, export, home page stats
-      bundles/            importers: Humble Bundle, Fab, Unity (the last two share store-importer.ts)
+      bundles/            importers: Humble Bundle, Fab, Unity, itch.io (all but the first share store-importer.ts)
       file-info-api.ts    details for a single file
       database-api.ts     per-project LokiJS load, migrations, project API setup
       callbacks.ts        reacts to file events and keeps the search index in sync
@@ -108,7 +109,7 @@ Data lives beside the user's assets in readable formats, by design:
 | Folder bundle                                               | `<folder>/bundle.json`, optional `Preview.*` and `Readme.md` |
 | Zip bundle                                                  | `<name>.zip.bundle.json` next to the zip                     |
 | Virtual bundles (no local files)                            | `bundles` collection in `<project>/dam-database.db` (LokiJS) |
-| Thumbnails, search index and sound index                    | `<project>/.cache/`                                          |
+| Thumbnails, search index and sound index    | `<project>/.cache/`                                          |
 | Copies of what migrations changed                           | `<project>/.dam-backup/<time>/**/*.bak`                      |
 | App settings                                                | electron-store, validated by `StoreSchemaZod`                |
 
@@ -202,13 +203,18 @@ Also try it on a copy of a real library, never on the original. A change to stor
 
 - **New setting:** add an entry to `Options` in `constants.ts`. The store schema and validators derive from it; read it in main with `getSetting(store, key)`. `localType` settings live in the renderer's storage instead.
 - **New file format:** add it to the format enum in `constants.ts`, then check the renderer's `loader.tsx`, `FileInfoPanel` and icon maps, and for 3D the threepipe loader.
-- **New bundle importer:** add to `LoginProvider`, implement `BundleImporter` in `api/bundles/`, register it in `accounts.ts`, and add a `ProviderIcons` entry.
+- **New bundle importer:** add to `LoginProvider`, implement `BundleImporter` in `api/bundles/`, register it in `accounts.ts`, and add `ProviderIcons` and `ProviderNames` entries. Providers with `getDownload` also go in `downloadableProviders`. Re-importing must not overwrite what users can edit, only fill in what's missing; `createOwnedAssetsWriter` does that.
 - **New migration:** see "Migrations" under "Library compatibility". It needs a test.
 
 ## Gotchas
 
+- The file watcher skips `.cache` and `.dam-backup`. Write many files there first and move them into the project in one step: files that keep arriving slow the watcher down, and Windows can't move folders it watches.
+- Electron reads any path with `.asar` in it as an archive, and fails on the user's own `.asar` files, sometimes where nothing can catch it. The main webpack configs give the file watcher `original-fs`, and processes that write the user's files set `process.noAsar`. Tests fail on uncaught errors in the main process.
+- Each chunk of a stream in the main process waits for Electron's event loop, so read big files in large chunks or in another process.
+- itch.io signs in with an API key the user creates, kept encrypted in `itchApiKey`. Its OAuth scopes don't include reading the contents of collections. It sends empty lists as `{}`.
+- Unity's and Fab's endpoints are undocumented. Unity rejects a whole query over one unknown field, so optional ones go in `TAG_FIELDS`, which falls back to fewer. Don't add downloads from the Asset Store: its terms forbid automated access. `unity-package.ts` unpacks what Unity itself has downloaded; "Download with Unity" only opens the store's `com.unity3d.kharma:` link and waits for Unity's file. After unpacking, Unity's copy may only be moved to the Recycle Bin (`unityRemoveDownloads`), never deleted or changed, and nothing outside Unity's download folders. Those are the one set in Unity's preferences (`AssetStoreCacheRootPath` in its registry key on Windows) and the default one. Names in packages are untrusted.
 - Import Zod from `zod/v3`, not `zod`.
-- Packages listed in `release/app/package.json` are webpack externals (sharp, transformers, audio-decode, puppeteer-extra). Native or unbundlable deps go there; everything else goes in the root `package.json`.
+- Packages listed in `release/app/package.json` are webpack externals (sharp, transformers, audio-decode, puppeteer-extra, 7z-wasm). Native or unbundlable deps go there, and also in the root `package.json` for types; everything else goes only in the root one.
 - `audio-decode` is loaded through `eval("import(...)")` on purpose, as a workaround for CommonJS output.
 - Main code uses `electron-log/main` and the renderer `electron-log/renderer`; avoid `console`.
 - `ignoredFilesMatch` / `supportedFilesMatch` decide what counts as an asset. Use them in any new traversal.

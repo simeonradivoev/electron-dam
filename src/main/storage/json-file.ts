@@ -21,6 +21,24 @@ export class NewerFileError extends StoredFileError {
 
 const RENAME_ATTEMPTS = 6;
 
+/** On Windows renaming fails while another program, like an antivirus, has the file open */
+export async function renameWithRetry(from: string, to: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const retry = ['EPERM', 'EACCES', 'EBUSY'].includes(
+        (error as NodeJS.ErrnoException).code ?? '',
+      );
+      if (!retry || attempt >= RENAME_ATTEMPTS) {
+        throw error;
+      }
+      await setTimeout(20 * 2 ** attempt);
+    }
+  }
+}
+
 /** Replaces the file in one step, so a crash leaves either the old or the new contents */
 export async function writeFileAtomic(file: string, contents: string) {
   const tempFile = `${file}.${randomUUID()}.tmp`;
@@ -32,21 +50,7 @@ export async function writeFileAtomic(file: string, contents: string) {
     } finally {
       await handle.close();
     }
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        await rename(tempFile, file);
-        return;
-      } catch (error) {
-        // On Windows this fails while another program, like an antivirus, has the file open
-        const retry = ['EPERM', 'EACCES', 'EBUSY'].includes(
-          (error as NodeJS.ErrnoException).code ?? '',
-        );
-        if (!retry || attempt >= RENAME_ATTEMPTS) {
-          throw error;
-        }
-        await setTimeout(20 * 2 ** attempt);
-      }
-    }
+    await renameWithRetry(tempFile, file);
   } catch (error) {
     await rm(tempFile, { force: true });
     throw error;

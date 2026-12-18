@@ -13,7 +13,8 @@ export function getSetting<
   const option = Options[key] as OptionType;
   const defaultValue = option.default ?? option.schema.safeParse(undefined).data;
   const storeValue = store.get(key as string);
-  if (storeValue) {
+  // False is a value too, empty text means the default
+  if (storeValue !== undefined && storeValue !== null && storeValue !== '') {
     const parseResult = schema.safeParse(storeValue);
     if (parseResult.success) {
       return storeValue as TReturn;

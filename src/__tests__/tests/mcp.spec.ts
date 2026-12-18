@@ -385,6 +385,30 @@ test.describe.serial('MCP server', () => {
       `data:image/png;base64,${image.toString('base64')}`,
     );
     expect(readdirSync(thumbnails)).toHaveLength(1);
+
+    // Paths of 260 characters or more can't be written on Windows. The file isn't an asset, so
+    // that nothing else is indexed.
+    const long = path.join('Long', 'Music '.repeat(30), 'Looped (Short2) '.repeat(10));
+    const longFiles = [`${long}.txt`, `${long} 2.txt`];
+    mkdirSync(path.join(projectDir, path.dirname(longFiles[0])), { recursive: true });
+    await Promise.all(
+      longFiles.map(async (file) => {
+        writeFileSync(path.join(projectDir, file), 'not a sound');
+        await ipcMainApiInvokeHandler(
+          electronApp,
+          'saveAudioPreview',
+          file.replaceAll(path.sep, '/'),
+          `data:image/png;base64,${image.toString('base64')}`,
+        );
+      }),
+    );
+    rmSync(path.join(projectDir, 'Long'), { recursive: true, force: true });
+    const names = readdirSync(thumbnails);
+    expect(names).toHaveLength(3);
+    names.forEach((name) => {
+      expect(path.join(thumbnails, name).length).toBeLessThan(260);
+      expect(name).toMatch(/\.webp$/);
+    });
   });
 
   test('Leaves sound search off until it is started', async () => {

@@ -5,22 +5,26 @@ import {
   Menu,
   MenuItem,
   Popover,
+  ProgressBar,
   ResizeSensor,
+  Spinner,
+  SpinnerSize,
   Tag,
   TagInput,
   Tooltip,
 } from '@blueprintjs/core';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import classNames from 'classnames';
 import { normalize } from 'pathe';
 import React, { forwardRef, Key, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
+import { useTasks } from 'renderer/contexts/TasksContext';
 import { ProviderIcons } from 'renderer/scripts/bundles';
 import { ShowAppToaster } from 'renderer/scripts/toaster';
-import { Help, highlighter, QueryKeys } from 'renderer/scripts/utils';
-import { downloadableProviders } from 'shared/constants';
+import { getErrorMessage, Help, highlighter, QueryKeys } from 'renderer/scripts/utils';
+import { downloadableProviders, LoginProvider } from 'shared/constants';
 import BundleFileEntry from './BundleFileEntry';
 
 type PropsTop = {
@@ -72,8 +76,32 @@ const BundleTop = forwardRef<HTMLDivElement, PropsTop>(
       },
     });
 
+    // Shares the key, so the page shows its progress and follows it to the new bundle
+    const unityMutation = useMutation({
+      mutationKey: [QueryKeys.download, info.id],
+      mutationFn: () => window.api.downloadWithUnity(info.id),
+      onSuccess: (d, v, r, context) => {
+        context.client.invalidateQueries({ queryKey: [QueryKeys.bundles] });
+      },
+      onError: (e) => ShowAppToaster({ message: getErrorMessage(e), intent: 'danger' }),
+    });
+
+    // Both outlive this page, so they are also found after coming back to it
+    const isDownloading = useIsMutating({ mutationKey: [QueryKeys.download, info.id] }) > 0;
+    const { tasks, cancelTask } = useTasks();
+    const downloadTask = isDownloading
+      ? tasks
+          .filter(
+            (t) =>
+              t.options.subject === info.id && (t.status === 'PENDING' || t.status === 'RUNNING'),
+          )
+          .at(-1)
+      : undefined;
+
     const canDownload =
       info?.isVirtual && !!bundle?.sourceType && downloadableProviders.has(bundle.sourceType);
+
+    const canDownloadWithUnity = info?.isVirtual && bundle?.sourceType === LoginProvider.Unity;
 
     let sourceUrl: URL | undefined;
     try {
@@ -190,13 +218,46 @@ const BundleTop = forwardRef<HTMLDivElement, PropsTop>(
                 <Button
                   icon={ProviderIcons[bundle.sourceType!]}
                   intent="primary"
-                  endIcon="download"
+                  endIcon={isDownloading ? <Spinner size={SpinnerSize.SMALL} /> : 'download'}
+                  disabled={isDownloading}
                 >
-                  Download
+                  {isDownloading ? 'Downloading...' : 'Download'}
                 </Button>
               </Popover>
             )}
+            {canDownloadWithUnity && (
+              <Tooltip
+                hoverOpenDelay={Help.popUpDelay}
+                content={Help.text.downloadWithUnity}
+                position="bottom"
+              >
+                <Button
+                  icon={ProviderIcons[LoginProvider.Unity]}
+                  intent="primary"
+                  endIcon={isDownloading ? <Spinner size={SpinnerSize.SMALL} /> : 'download'}
+                  disabled={isDownloading}
+                  onClick={() => unityMutation.mutate()}
+                >
+                  {isDownloading ? 'Downloading...' : 'Download with Unity'}
+                </Button>
+              </Tooltip>
+            )}
           </div>
+          {downloadTask && (
+            <div className="bundle-download">
+              <span className={Classes.TEXT_MUTED}>
+                {downloadTask.detail ?? 'Waiting'} {Math.floor((downloadTask.progress ?? 0) * 100)}%
+              </span>
+              <ProgressBar intent="primary" value={downloadTask.progress ?? 0} />
+              <Button
+                size="small"
+                variant="minimal"
+                intent="danger"
+                text="Cancel"
+                onClick={() => cancelTask(downloadTask.id)}
+              />
+            </div>
+          )}
           <div className="description css-fix">
             <ReactMarkdown
               skipHtml={false}

@@ -62,6 +62,13 @@ export function resolveHtmlPath(htmlFileName: string) {
   return `file://${path.resolve(__dirname, '../renderer/', htmlFileName)}`;
 }
 
+/** Replaces what can't be in the name of a file or folder on Windows */
+export const toFileName = (name: string) =>
+  name
+    .replace(/[<>:"/\\|?*\p{Cc}]/gu, '_')
+    .trim()
+    .replace(/[. ]+$/, '');
+
 export function mkdirs(p: FilePath) {
   mkdirSync(p.absolute, { recursive: true });
 }

@@ -68,16 +68,26 @@ export const QueryKeys = {
   mcpStatus: 'mcpStatus',
   soundSearch: 'soundSearch',
   indexedSounds: 'indexedSounds',
+  importCollections: 'importCollections',
+  unityPackages: 'unityPackages',
 };
+
+/** Message of an error thrown in the main process, without what Electron puts before it */
+export function getErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
+}
 
 export const Help = {
   popUpDelay: 1000,
   text: {
     editBundle: 'Edit',
     bundleViewInExplorer: 'View In Explorer',
-    downloadBundleExtract: 'If download is a zip file Extract contents',
+    downloadBundleExtract: 'Extract the contents of the download',
+    downloadWithUnity:
+      "Opens the package in Unity's Package Manager. Download it there, and it's unpacked here.",
     downloadBundleNonExtract:
-      "If download is a zip then treat it as compressed bundle and don't extract",
+      "If download is a zip then treat it as compressed bundle and don't extract. Other archives are always extracted",
     embeddings: 'Embeddings',
   },
 };
