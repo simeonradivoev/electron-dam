@@ -103,7 +103,9 @@ export function AppContextProvider({
 
   useEffect(() => {
     if (focusedMatch) {
-      setFocusedItem(focusedMatch.params.focusedId);
+      const { focusedId } = focusedMatch.params;
+      // Paths from the main process have backslashes, and the tree wouldn't find the item
+      setFocusedItem(focusedId && normalize(focusedId));
     }
   }, [focusedMatch, setFocusedItem]);
 

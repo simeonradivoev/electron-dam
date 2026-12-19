@@ -3,6 +3,7 @@ import {
   asyncDataLoaderFeature,
   buildProxiedInstance,
   dragAndDropFeature,
+  FeatureImplementation,
   hotkeysCoreFeature,
   ItemInstance,
   keyboardDragAndDropFeature,
@@ -15,7 +16,7 @@ import {
 import { useTree } from '@headless-tree/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Virtualizer } from '@tanstack/react-virtual';
-import { dirname, join, normalize } from 'pathe';
+import { basename, dirname, normalize } from 'pathe';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ShowContextMenuParams } from 'renderer/@types/preload';
 import { useApp } from 'renderer/contexts/AppContext';
@@ -33,6 +34,29 @@ interface ExplorerBarProps {
   quickAction?: (e: KeyboardEvent) => void;
 }
 
+/** Sorts like the folders are when they are loaded, so that changes don't rearrange them */
+const { compare: compareNames } = new Intl.Collator();
+
+/** Id of the folder an item is in. The root has an empty id. */
+function getParentId(path: string) {
+  const parent = dirname(path);
+  return parent === '.' ? '' : parent;
+}
+
+/**
+ * The library moves the DOM focus to the item's element, and when it can't find it, selects the
+ * first item instead. Items are virtualized and the list keeps the focus, so only scroll to it.
+ */
+const virtualFocusFeature: FeatureImplementation = {
+  key: 'virtual-focus',
+  treeInstance: {
+    updateDomFocus: ({ tree }) => {
+      // The focused item is only updated with the next render
+      setTimeout(() => tree.getConfig().scrollToItem?.(tree.getFocusedItem()));
+    },
+  },
+};
+
 /** Parent of the search and tree */
 function ExplorerBar({
   focusedItem,
@@ -48,7 +72,7 @@ function ExplorerBar({
   const { projectDirectory, filter } = useApp();
   const queryClient = useQueryClient();
 
-  const { data: expanded } = useQuery<string[]>({
+  const { data: expanded, isPlaceholderData: isLoadingExpanded } = useQuery<string[]>({
     queryKey: ['expanded'],
     placeholderData: [],
   });
@@ -114,22 +138,13 @@ function ExplorerBar({
     setFocusedItem: handleFocus,
     rootItemId: '',
     scrollToItem: (item) => {
-      virtualizer.current?.scrollToIndex(item.getItemMeta().index, { align: 'auto' });
+      const { index } = item.getItemMeta();
+      // Items that aren't listed have a negative index, which would scroll to the top
+      if (index >= 0) virtualizer.current?.scrollToIndex(index, { align: 'auto' });
     },
     getItemName: (item) => item.getItemData().name,
     isItemFolder: (item) => item.getItemData().isDirectory,
     createLoadingItemData: () => ({ name: 'Loading...', isDirectory: false }) as FileTreeNode,
-    onLoadedItem: (itemId, item) => {
-      // Scroll to element on first load
-      if (focusedItem && itemId === focusedItem) {
-        // Give time for the tree to make the instance element and for the virtualizer to populate
-        setTimeout(() => {
-          virtualizer.current?.scrollToIndex(tree.getItemInstance(itemId).getItemMeta().index, {
-            align: 'center',
-          });
-        }, 500);
-      }
-    },
     dataLoader: {
       getItem: (itemId) =>
         window.api
@@ -143,7 +158,7 @@ function ExplorerBar({
       getChildrenWithData: async (itemId) => {
         const children = await window.api.getFileChildren(itemId).catch((e) => undefined);
         if (!children) return [];
-        children.sort((lhs, rhs) => lhs.name.localeCompare(rhs.name));
+        children.sort((lhs, rhs) => compareNames(lhs.name, rhs.name));
         return children.map((c) => {
           return { id: normalize(c.path), data: c };
         });
@@ -174,52 +189,57 @@ function ExplorerBar({
       searchFeature,
       dragAndDropFeature,
       keyboardDragAndDropFeature,
+      virtualFocusFeature,
     ],
   });
 
   useEffect(() => {
+    const getData = () => tree.getDataRef<AsyncDataLoaderDataRef<FileTreeNode>>().current;
+
+    // Reloads only what was loaded, and keeps showing the old data meanwhile. Otherwise rows would
+    // disappear for a moment and the tree would jump.
+    const reloadItem = (id: string) => {
+      if (getData().itemData?.[id]) tree.getItemInstance(id).invalidateItemData(true);
+    };
+
     const handleAddedFile = (p: string) => {
       const path = normalize(p);
+      const parentId = getParentId(path);
 
-      const instance = tree.getItemInstance(path);
-      instance?.invalidateItemData(true);
-      instance?.invalidateChildrenIds(false);
+      reloadItem(path);
+      if (getData().childrenIds?.[path]) tree.getItemInstance(path).invalidateChildrenIds(true);
 
-      const parentDir = dirname(path);
-      const parent = tree.getItemInstance(parentDir);
-      if (parent) {
-        const existingChildren = parent.getChildren();
-        const childrenIds = existingChildren.map((c) => c.getId()).concat(path);
-        childrenIds.sort();
-        parent.updateCachedChildrenIds(childrenIds);
-        if (childrenIds.length === 1) {
-          parent.invalidateItemData();
-        }
+      // Files that get replaced are also reported as added
+      const siblings = getData().childrenIds?.[parentId];
+      if (siblings && !siblings.includes(path)) {
+        const name = basename(path);
+        const next = siblings.findIndex((id) => compareNames(basename(id), name) > 0);
+        const index = next < 0 ? siblings.length : next;
+        tree
+          .getItemInstance(parentId)
+          .updateCachedChildrenIds([...siblings.slice(0, index), path, ...siblings.slice(index)]);
       }
+      if (getData().itemData?.[parentId]?.isEmpty) reloadItem(parentId);
     };
 
     const handleRemoved = (p: string) => {
       const path = normalize(p);
-      const instance = tree.getItemInstance(path);
-      const parentDir = dirname(path);
-      const parent = tree.getItemInstance(parentDir);
+      const parentId = getParentId(path);
 
-      instance?.invalidateItemData(true);
-      instance?.invalidateChildrenIds();
-
-      if (parent) {
-        const existingChildren = parent.getChildren();
-        parent.invalidateItemData();
-        const children = existingChildren.filter((c) => c.getId() !== path).map((c) => c.getId());
-        children.sort();
-        parent.updateCachedChildrenIds(children);
+      const siblings = getData().childrenIds?.[parentId];
+      const remaining = siblings?.filter((id) => id !== path);
+      if (siblings && remaining && remaining.length < siblings.length) {
+        tree.getItemInstance(parentId).updateCachedChildrenIds(remaining);
+        delete getData().itemData[path];
+        delete getData().childrenIds[path];
       }
+      // It could be empty now
+      if (!remaining?.length) reloadItem(parentId);
     };
 
     const handleFileChanged = (p: string) => {
       const path = normalize(p);
-      const instance = tree.getItemInstance(path);
-      instance?.invalidateItemData(true);
+      reloadItem(path);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.metadata, path] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.tags, path] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.fileInfo, path] });
@@ -254,8 +274,9 @@ function ExplorerBar({
       const itemData = treeDataRef.current.childrenIds[itemId];
       if (itemData) {
         const itemInstance = tree.getItemInstance(itemId);
-        itemInstance.invalidateItemData();
-        itemInstance.invalidateChildrenIds();
+        // Keep showing what is there until it was loaded, so the scroll position isn't lost
+        itemInstance.invalidateItemData(true);
+        itemInstance.invalidateChildrenIds(true);
       }
     }
 
@@ -282,33 +303,38 @@ function ExplorerBar({
     [tree],
   );
 
-  // Handle the exapnsion of items that the focused item needs to be seen
+  // Expand the folders that the focused item is in
   useEffect(() => {
-    if (focusedItem && expanded) {
-      const newExpanded = [...expanded];
-      let hadChanges = false;
-      const pathArray = focusedItem.split('/');
-      for (let i = 0; i < pathArray.length; i += 1) {
-        const path = join(...pathArray.slice(0, -i));
+    if (!focusedItem || !expanded || isLoadingExpanded) return;
+    const parts = focusedItem.split('/');
+    const missing = parts
+      .slice(0, -1)
+      .map((_, i) => parts.slice(0, i + 1).join('/'))
+      .filter((folder) => !expanded.includes(folder));
+    if (missing.length > 0) expandedMutate([...expanded, ...missing]);
+    // Not when the expanded folders change, as that would prevent collapsing them
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedItem, isLoadingExpanded]);
 
-        if (!newExpanded.includes(path)) {
-          newExpanded?.push(path);
-          hadChanges = true;
-        }
-      }
+  // Scroll to the focused item once each time it changes, and never because the tree was updated
+  const scrollTarget = useRef<{ id?: string; done: boolean }>({ done: true });
+  useEffect(() => {
+    const isNew = scrollTarget.current.id !== focusedItem;
+    if (isNew) scrollTarget.current = { id: focusedItem, done: !focusedItem };
+    if (scrollTarget.current.done || !focusedItem || !virtualizer.current) return;
 
-      if (hadChanges) {
-        expandedMutate(newExpanded);
-      }
-
-      const treeItem = tree.getItemInstance(focusedItem);
-      if (treeItem) {
-        if (virtualizer.current) {
-          virtualizer.current!.scrollToIndex(treeItem.getItemMeta().index);
-        }
-      }
+    const { index } = tree.getItemInstance(focusedItem).getItemMeta();
+    if (index < 0) return;
+    if (isNew) {
+      virtualizer.current.scrollToIndex(index, { align: 'auto' });
+    } else if (loadingItemChildrens.length === 0) {
+      // It had to be loaded first. Folders above it that are still loading would move it.
+      virtualizer.current.scrollToIndex(index, { align: 'center' });
+    } else {
+      return;
     }
-  }, [focusedItem, tree, virtualizer.current]);
+    scrollTarget.current.done = true;
+  });
 
   return (
     <div className="side-panel">

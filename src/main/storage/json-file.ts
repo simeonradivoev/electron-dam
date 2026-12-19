@@ -39,6 +39,11 @@ export async function renameWithRetry(from: string, to: string) {
   }
 }
 
+/** Whether it's a file that {@link writeFileAtomic} writes to before it replaces the real one */
+export function isTempFile(file: string) {
+  return /\.[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i.test(file);
+}
+
 /** Replaces the file in one step, so a crash leaves either the old or the new contents */
 export async function writeFileAtomic(file: string, contents: string) {
   const tempFile = `${file}.${randomUUID()}.tmp`;

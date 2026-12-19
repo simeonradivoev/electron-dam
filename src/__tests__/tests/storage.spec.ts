@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from 'fs';
 import { open } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
@@ -6,6 +14,7 @@ import { test, expect } from '@playwright/test';
 import Loki from 'lokijs';
 import { Format, StoredData } from '../../main/storage/formats';
 import {
+  isTempFile,
   NewerFileError,
   readStoredFile,
   UnreadableFileError,
@@ -79,6 +88,19 @@ test.describe('Files', () => {
     await writeStoredFile(file, third, data!);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ title: ['a'], formatVersion: 3 });
     expect(readdirSync(dir)).toEqual(['a.dam']);
+  });
+
+  test('Recognizes the temporary files it writes, so the file watcher can skip them', async () => {
+    const seen = new Set<string>();
+    const watcher = watch(dir, (_, name) => name && seen.add(name));
+    try {
+      await writeFileAtomic(path.join(dir, 'a.wav.dam'), '{}');
+      await expect.poll(() => [...seen].filter((name) => name !== 'a.wav.dam').length).toBe(1);
+    } finally {
+      watcher.close();
+    }
+    expect([...seen].filter((name) => !isTempFile(name))).toEqual(['a.wav.dam']);
+    expect(isTempFile('notes.tmp')).toBe(false);
   });
 
   test('Tells missing, empty and unreadable files apart', async () => {

@@ -6,6 +6,7 @@ import log from 'electron-log/main';
 import Store from 'electron-store';
 import { assetFormat, bundleFormat } from 'main/storage/formats';
 import {
+  isTempFile,
   NewerFileError,
   readStoredFile,
   StoredFileError,
@@ -801,7 +802,8 @@ function setupFileWatch(api: MainIpcCallbacks, projectDir: string) {
   const dispose = watchFolder(
     projectDir,
     // Only the app writes there, often many files at once, and watching them slows that down
-    (p) => ['.cache', '.dam-backup', '.dam-reports'].includes(p.split(path.sep)[0]),
+    (p) =>
+      ['.cache', '.dam-backup', '.dam-reports'].includes(p.split(path.sep)[0]) || isTempFile(p),
     ({ type, path: filePath }) => {
       const isAsset = !ignoredFilesMatch(filePath) && supportedFilesMatch(filePath);
       switch (type) {
