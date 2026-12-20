@@ -32,8 +32,9 @@ function toHits(sounds: { key: string; path: string; similarity: number }[] | un
   });
 }
 
-export async function findSounds(query: string) {
-  return toHits(await searchSounds(query, MAX_SOUNDS));
+/** Names are only for when nothing else looks at them */
+export async function findSounds(query: string, useNames = false) {
+  return toHits(await searchSounds(query, MAX_SOUNDS, useNames));
 }
 
 export async function findSoundsLike(path: string) {

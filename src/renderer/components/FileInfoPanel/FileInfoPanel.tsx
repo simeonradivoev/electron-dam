@@ -33,6 +33,7 @@ import PreviewPanelImage from '../Previews/PreviewPanelImage';
 import PreviewPanelVideo from '../Previews/PreviewPanelVideo';
 import FileInfoTags from './FileInfoTags';
 import FolderFileGrid from './FolderFileGrid';
+import SimilarSounds from './SimilarSounds';
 import SoundLabels from './SoundLabels';
 
 interface FileInfoPanelProps {
@@ -362,6 +363,8 @@ const FileInfoPanel: React.FC<FileInfoPanelProps> = ({
           {!!fileInfo?.audioMetadata && <SoundLabels path={fileInfo.path} />}
         </ul>
       )}
+
+      {!!fileInfo?.audioMetadata && <SimilarSounds path={fileInfo.path} />}
 
       {!!item && (
         <div className="footer">

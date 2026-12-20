@@ -156,6 +156,8 @@ declare global {
     indexed: number;
     total: number;
     failed: number;
+    /** Processed by an older version, which didn't measure what similar sounds are compared by */
+    unmeasured: number;
     /** Of the current run */
     soundsPerSecond?: number;
     secondsLeft?: number;
@@ -177,6 +179,12 @@ declare global {
     labels?: string[];
     failed?: boolean;
     error?: string;
+  }
+  interface SimilarSound {
+    path: string;
+    similarity: number;
+    /** Missing until it was measured */
+    seconds?: number;
   }
   interface SoundSearchResources {
     /** Of the whole processor */

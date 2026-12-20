@@ -6,6 +6,7 @@ import {
   DeviceType,
   env,
 } from '@huggingface/transformers';
+import { measureTraits, SoundTraits } from './api/search/sound-traits';
 import { decodeAudioFile, mixToMono, resample } from './audio';
 
 /**
@@ -16,17 +17,23 @@ import { decodeAudioFile, mixToMono, resample } from './audio';
 export type SoundWorkerRequest =
   | { type: 'load'; modelsDir: string; model: string; device: DeviceType }
   | { type: 'text'; text: string }
-  | { type: 'file'; path: string };
+  | { type: 'file'; path: string }
+  /** Only measures it, without the model */
+  | { type: 'traits'; path: string };
 
 export interface SoundWorkerResponse {
   id: number;
   vector?: Float32Array;
+  traits?: SoundTraits;
   /** What sounds are processed on, once that is known */
   device?: string;
   error?: string;
 }
 
 const MAX_WINDOWS = 3;
+/** What the model hears, so that measuring with and without it gives the same */
+const SAMPLE_RATE = 48000;
+const WINDOW_LENGTH = 10 * SAMPLE_RATE;
 
 type Model = (inputs: object) => Promise<Record<string, { data: Float32Array }>>;
 type Processor = ((audio: Float32Array) => Promise<object>) & {
@@ -91,10 +98,7 @@ async function embedText(value: string) {
 /** The model hears a fixed length, so long sounds are sampled at the start, middle and end */
 function getWindows(samples: Float32Array, length: number) {
   if (samples.length <= length) {
-    // Otherwise the sound gets repeated, which makes very short ones hard to recognize
-    const padded = new Float32Array(length);
-    padded.set(samples);
-    return [padded];
+    return [samples];
   }
   const count = Math.min(MAX_WINDOWS, Math.ceil(samples.length / length));
   return Array.from({ length: count }, (_, i) => {
@@ -103,35 +107,54 @@ function getWindows(samples: Float32Array, length: number) {
   });
 }
 
-async function embedFile(path: string) {
-  const { processor, model } = await loadAudio();
-  const { sampling_rate: sampleRate, nb_max_samples: length } = processor.feature_extractor.config;
+/** Otherwise the sound gets repeated, which makes very short ones hard to recognize */
+function pad(samples: Float32Array, length: number) {
+  if (samples.length >= length) {
+    return samples;
+  }
+  const padded = new Float32Array(length);
+  padded.set(samples);
+  return padded;
+}
+
+async function readFile(path: string, sampleRate: number, length: number) {
   const buffer = await decodeAudioFile(path);
   if (buffer.length === 0) {
     throw new Error('No audio');
   }
   const samples = resample(mixToMono(buffer), buffer.sampleRate, sampleRate);
-
-  let total: Float32Array | undefined;
-  // eslint-disable-next-line no-restricted-syntax
-  for (const window of getWindows(samples, length)) {
-    // eslint-disable-next-line no-await-in-loop
-    const vector = normalize((await model(await processor(window))).audio_embeds.data);
-    total = total ? total.map((value, i) => value + vector[i]) : vector;
-  }
-  return normalize(total!);
+  const windows = getWindows(samples, length);
+  return { windows, traits: measureTraits(windows, sampleRate, buffer.duration) };
 }
 
-async function handle(request: SoundWorkerRequest) {
+async function embedFile(path: string) {
+  const { processor, model } = await loadAudio();
+  const { sampling_rate: sampleRate, nb_max_samples: length } = processor.feature_extractor.config;
+  const { windows, traits } = await readFile(path, sampleRate, length);
+  let total: Float32Array | undefined;
+  // eslint-disable-next-line no-restricted-syntax
+  for (const window of windows) {
+    // eslint-disable-next-line no-await-in-loop
+    const vector = normalize((await model(await processor(pad(window, length)))).audio_embeds.data);
+    total = total ? total.map((value, i) => value + vector[i]) : vector;
+  }
+  return { vector: normalize(total!), traits };
+}
+
+async function handle(
+  request: SoundWorkerRequest,
+): Promise<Pick<SoundWorkerResponse, 'vector' | 'traits'>> {
   switch (request.type) {
     case 'load':
       env.localModelPath = request.modelsDir;
       env.allowRemoteModels = false;
       modelName = request.model;
       device = request.device;
-      return undefined;
+      return {};
     case 'text':
-      return embedText(request.text);
+      return { vector: await embedText(request.text) };
+    case 'traits':
+      return { traits: (await readFile(request.path, SAMPLE_RATE, WINDOW_LENGTH)).traits };
     default:
       return embedFile(request.path);
   }
@@ -141,7 +164,7 @@ process.parentPort.on('message', async ({ data }) => {
   const { id, request } = data as { id: number; request: SoundWorkerRequest };
   const response: SoundWorkerResponse = { id };
   try {
-    response.vector = await handle(request);
+    Object.assign(response, await handle(request));
   } catch (error) {
     response.error = (error as Error).message;
   }

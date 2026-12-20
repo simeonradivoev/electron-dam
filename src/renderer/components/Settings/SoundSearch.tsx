@@ -100,13 +100,18 @@ export default function SoundSearch() {
   const isComplete = status.total > 0 && status.indexed + status.failed >= status.total;
   const progress = isDownloading
     ? (status.downloadedBytes ?? 0) / status.modelBytes
-    : status.indexed / Math.max(status.total, 1);
+    : (isComplete ? status.indexed - status.unmeasured : status.indexed) /
+      Math.max(status.total, 1);
+  let startText = status.indexed > 0 ? 'Continue' : 'Start';
+  if (isComplete && status.unmeasured > 0) {
+    startText = 'Measure Sounds';
+  }
 
   let title = 'Not set up';
   if (isDownloading) {
     title = 'Downloading model';
   } else if (isRunning) {
-    title = 'Indexing sounds';
+    title = isComplete ? 'Measuring sounds' : 'Indexing sounds';
   } else if (isComplete) {
     title = 'Up to date';
   } else if (status.state === 'paused') {
@@ -156,7 +161,17 @@ export default function SoundSearch() {
             {status.failed > 0 && (
               <Fact label="Unreadable" value={status.failed.toLocaleString()} />
             )}
+            {status.unmeasured > 0 && (
+              <Fact label="Not measured" value={status.unmeasured.toLocaleString()} />
+            )}
           </div>
+          {isComplete && !isRunning && status.unmeasured > 0 && (
+            <p>
+              Some sounds were processed by an older version. Measuring their length and tone makes
+              similar sounds more accurate. It reads every one of them, which can take an hour or
+              more for large libraries.
+            </p>
+          )}
           <ButtonGroup>
             {isRunning ? (
               <Button
@@ -174,7 +189,7 @@ export default function SoundSearch() {
                 loading={start.isPending}
                 onClick={() => start.mutate()}
               >
-                {status.indexed > 0 ? 'Continue' : 'Start'}
+                {startText}
                 {!status.modelReady && ` (downloads ${humanFileSize(status.modelBytes)})`}
               </Button>
             )}

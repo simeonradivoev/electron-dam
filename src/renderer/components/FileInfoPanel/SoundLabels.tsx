@@ -21,7 +21,7 @@ export default function SoundLabels({ path }: { path: string }) {
     return null;
   }
   return (
-    <Tooltip content="What sound search hears. It can be wrong, and searching doesn't use these words.">
+    <Tooltip content="What sound search hears. It can be wrong, and searching compares the sound itself, not these words.">
       <Tag icon="volume-up" minimal>
         {sound.labels.join(', ')}
       </Tag>

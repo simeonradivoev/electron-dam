@@ -44,6 +44,7 @@ To keep results short, narrow them with types, bundle, minMatch or minSoundSimil
 You likely can't hear audio, so judge it by evidence and don't claim to have listened to it:
 - "measured" facts in get_asset come from the actual samples and are reliable. Their summary words are rough, and a loop that isn't marked as seamless can still loop well.
 - soundSimilarity, only on results found by sound, comes from a model that compared the audio with the query. Scores around 0.3 are already good for words. It is good at kinds of sounds and moods, and weak at exact counts, words, negation and clips under half a second.
+- find_similar_sounds compares whole sounds and songs, where unrelated ones often have a soundSimilarity of 0.3 and higher. Go by the order, and use otherBundlesOnly to get more than variations from the same pack. It doesn't compare tempo or key.
 - match is the share of the query's words in the path, tags and description, and says nothing about quality. It is 0 for results found by meaning alone.
 - Names and bundle names come from the pack's author and are usually right about the source of a sound.
 - Tags and descriptions are often machine written and may have been guessed from the name. Treat them as hints.
@@ -570,32 +571,63 @@ async function describeFile(project: McpProject, entry: SearchEntrySchema) {
 const similarInput = z.object({
   id: z.string().min(1).describe('Id of an audio asset'),
   minSoundSimilarity: minSimilarityInput.default(0),
+  bundle: z.string().optional().describe('Only sounds whose path or bundle contains this'),
+  otherBundlesOnly: z
+    .boolean()
+    .default(false)
+    .describe('Leave out the bundle the sound is from, which often has many variations of it'),
+  minDurationSec: z.number().min(0).optional().describe('For example 30 for only songs'),
+  maxDurationSec: z.number().min(0).optional(),
   maxMatches: z.number().int().min(1).max(MAX_MATCHES).default(10),
 });
 
-async function findSimilar({ id, minSoundSimilarity, maxMatches }: z.infer<typeof similarInput>) {
+async function findSimilar({
+  id,
+  minSoundSimilarity,
+  bundle,
+  otherBundlesOnly,
+  minDurationSec = 0,
+  maxDurationSec = Infinity,
+  maxMatches,
+}: z.infer<typeof similarInput>) {
   const project = requireProject();
   const entry = requireEntry(project, id);
   if (entry.fileType !== FileType.Audio) {
     throw new McpToolError('Only audio can be compared by sound.');
   }
-  const sounds = await findSimilarSounds(entry, maxMatches);
+  const bundleFilter = bundle && normalize(bundle).toLowerCase();
+  const filtersDuration = minDurationSec > 0 || maxDurationSec < Infinity;
+  const isDurationAccepted = (seconds: number | undefined) =>
+    !filtersDuration ||
+    (seconds !== undefined && seconds >= minDurationSec && seconds <= maxDurationSec);
+  const sounds = await findSimilarSounds(entry, MAX_MATCHES, ({ path: soundPath, traits }) => {
+    if (traits && !isDurationAccepted(traits.seconds)) {
+      return false;
+    }
+    const bundleId = getEntry(soundPath)?.bundleId;
+    return (
+      (!otherBundlesOnly || !entry.bundleId || bundleId !== entry.bundleId) &&
+      (!bundleFilter ||
+        [soundPath, bundleId].some((value) => value?.toLowerCase().includes(bundleFilter)))
+    );
+  });
   if (!sounds) {
     throw new McpToolError(SOUND_SEARCH_MISSING);
   }
-  return text(
-    await Promise.all(
-      sounds
-        .filter((sound) => sound.similarity >= minSoundSimilarity)
-        .map((sound) => ({ ...sound, entry: getEntry(sound.path) }))
-        .filter((sound) => sound.entry && existsInProject(project, sound.entry))
-        .map(async (sound) => ({
-          id: sound.path,
-          soundSimilarity: roundSimilarity(sound.similarity),
-          durationSec: await tryGetDuration(new FilePath(project.projectDir, sound.path)),
-        })),
-    ),
-  );
+  const results: object[] = [];
+  for (const { path: soundPath, similarity } of sounds) {
+    if (results.length >= maxMatches) {
+      break;
+    }
+    const sound = getEntry(soundPath);
+    if (similarity >= minSoundSimilarity && sound && existsInProject(project, sound)) {
+      const durationSec = await tryGetDuration(new FilePath(project.projectDir, soundPath));
+      if (isDurationAccepted(durationSec)) {
+        results.push({ id: soundPath, soundSimilarity: roundSimilarity(similarity), durationSec });
+      }
+    }
+  }
+  return text(results);
 }
 
 const getInput = z.object({
@@ -686,7 +718,8 @@ export function createMcpTools(store: Store<StoreSchema>): McpTool[] {
     defineTool({
       name: 'find_similar_sounds',
       title: 'Find similar sounds',
-      description: 'Audio that sounds like a given one, whatever it is called.',
+      description:
+        'Sounds or songs that are like a given one, whatever they are called. Compares what a model hears, such as the kind of sound, instruments and mood, and measured length, brightness, noisiness and tone. The most similar come first, which is not only by soundSimilarity.',
       input: similarInput,
       call: findSimilar,
     }),

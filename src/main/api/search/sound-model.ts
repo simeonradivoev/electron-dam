@@ -131,7 +131,7 @@ export class SoundWorkerStopped extends Error {}
 
 interface PendingRequest {
   target: UtilityProcess;
-  resolve: (vector: Float32Array | undefined) => void;
+  resolve: (response: SoundWorkerResponse) => void;
   reject: (error: Error) => void;
 }
 
@@ -160,7 +160,7 @@ function send(target: UtilityProcess, message: SoundWorkerRequest) {
   nextId += 1;
   // The process holds on to a lot of memory, so it shouldn't outlive its use for long
   clearTimeout(idleTimer);
-  return new Promise<Float32Array | undefined>((resolve, reject) => {
+  return new Promise<SoundWorkerResponse>((resolve, reject) => {
     pending.set(id, { target, resolve, reject });
     target.postMessage({ id, request: message });
   }).finally(() => {
@@ -176,14 +176,15 @@ function startWorker(device: string) {
     serviceName: 'Sound Search',
     stdio: 'ignore',
   });
-  started.on('message', ({ id, vector, device: used, error }: SoundWorkerResponse) => {
+  started.on('message', (response: SoundWorkerResponse) => {
+    const { id, device: used, error } = response;
     usedDevice = used ?? usedDevice;
     const answered = pending.get(id);
     pending.delete(id);
     if (error !== undefined) {
       answered?.reject(new Error(error));
     } else {
-      answered?.resolve(vector);
+      answered?.resolve(response);
     }
   });
   started.on('exit', (code) => {
@@ -217,17 +218,26 @@ function startWorker(device: string) {
 
 async function request(device: string, message: SoundWorkerRequest) {
   worker ??= startWorker(device);
-  const vector = await send(worker, message);
+  return send(worker, message);
+}
+
+async function requestVector(device: string, message: SoundWorkerRequest) {
+  const { vector, traits } = await request(device, message);
   if (!vector) {
     throw new Error('The sound model returned nothing');
   }
-  return vector;
+  return { vector, traits };
 }
 
-export function embedSoundText(device: string, text: string) {
-  return request(device, { type: 'text', text });
+export async function embedSoundText(device: string, text: string) {
+  return (await requestVector(device, { type: 'text', text })).vector;
 }
 
 export function embedSoundFile(device: string, filePath: string) {
-  return request(device, { type: 'file', path: filePath });
+  return requestVector(device, { type: 'file', path: filePath });
+}
+
+/** Undefined if there is nothing to measure */
+export async function measureSoundFile(device: string, filePath: string) {
+  return (await request(device, { type: 'traits', path: filePath })).traits;
 }

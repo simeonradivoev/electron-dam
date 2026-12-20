@@ -208,6 +208,7 @@ export const channelsSchema = {
       [options: { filter?: string; failedOnly?: boolean; limit: number }]
     >,
     getIndexedSound: {} as ChannelGetter<IndexedSound | null, [path: string]>,
+    getSimilarSounds: {} as ChannelGetter<SimilarSound[], [path: string, limit: number]>,
     startSoundSearch: {} as ChannelGetter<void>,
     stopSoundSearch: {} as ChannelGetter<void>,
     deleteSoundSearch: {} as ChannelGetter<void>,

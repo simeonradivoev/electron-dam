@@ -2,6 +2,8 @@ import { existsSync } from 'fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'fs/promises';
 import path from 'path';
 import log from 'electron-log/main';
+import { dot } from './sound-scoring';
+import type { SoundTraits } from './sound-traits';
 
 /** What a sound is stored under, together with the state of the file it was made from */
 export interface SoundEntry {
@@ -14,9 +16,17 @@ export interface SoundEntry {
   failed?: boolean;
   /** Why it failed, older indexes don't have it */
   error?: string;
+  /** Missing in older indexes until they're measured, which doesn't need the model */
+  traits?: SoundTraits;
+  /** Can't be measured, like silence */
+  unmeasurable?: boolean;
 }
 
 export type StoredSound = SoundEntry & { vector?: Float32Array };
+export type EmbeddedSound = SoundEntry & { vector: Float32Array };
+
+export const needsTraits = ({ vector, traits, unmeasurable }: StoredSound) =>
+  !!vector && !traits && !unmeasurable;
 
 interface SoundIndexHeader {
   version: number;
@@ -86,14 +96,7 @@ export class SoundIndex {
     const header: SoundIndexHeader = {
       version: VERSION,
       model: this.model,
-      entries: all.map(({ key, path: file, size, mtimeMs, failed, error }) => ({
-        key,
-        path: file,
-        size,
-        mtimeMs,
-        failed,
-        error,
-      })),
+      entries: all.map((entry) => ({ ...entry, vector: undefined })),
     };
     const headerBytes = Buffer.from(JSON.stringify(header));
     const length = Buffer.alloc(4);
@@ -127,6 +130,13 @@ export class SoundIndex {
     this.entries.set(entry.key, { ...entry, vector, failed: vector ? undefined : true });
   }
 
+  setTraits(key: string, traits: SoundTraits | undefined) {
+    const entry = this.entries.get(key);
+    if (entry) {
+      this.entries.set(key, { ...entry, traits, unmeasurable: traits ? undefined : true });
+    }
+  }
+
   /** In the order they were processed */
   getEntries() {
     return Array.from(this.entries.values());
@@ -151,6 +161,11 @@ export class SoundIndex {
     return Array.from(this.entries.values()).filter((entry) => entry.vector).length;
   }
 
+  /** Sounds from before traits were stored with them */
+  get unmeasuredCount() {
+    return Array.from(this.entries.values()).filter(needsTraits).length;
+  }
+
   get failedCount() {
     return Array.from(this.entries.values()).filter((entry) => entry.failed).length;
   }
@@ -159,18 +174,30 @@ export class SoundIndex {
     return (await stat(this.filePath).catch(() => undefined))?.size ?? 0;
   }
 
-  /** The closest sounds first. Vectors are normalized, so the dot product is the cosine similarity. */
-  query(vector: Float32Array, limit: number) {
-    const results: { key: string; path: string; similarity: number }[] = [];
+  /**
+   * The closest sounds first. Vectors are normalized, so the dot product is the cosine similarity.
+   * What adjust returns is added to it for the order only, and sounds it returns nothing for are
+   * left out.
+   */
+  query(
+    vector: Float32Array,
+    limit: number,
+    adjust: (sound: EmbeddedSound) => number | undefined = () => 0,
+  ) {
+    const results: { sound: EmbeddedSound; similarity: number; score: number }[] = [];
     this.entries.forEach((entry) => {
       if (entry.vector) {
-        let similarity = 0;
-        for (let i = 0; i < vector.length; i += 1) {
-          similarity += vector[i] * entry.vector[i];
+        const sound = entry as EmbeddedSound;
+        const adjustment = adjust(sound);
+        if (adjustment !== undefined) {
+          const similarity = dot(vector, sound.vector);
+          results.push({ sound, similarity, score: similarity + adjustment });
         }
-        results.push({ key: entry.key, path: entry.path, similarity });
       }
     });
-    return results.sort((a, b) => b.similarity - a.similarity).slice(0, limit);
+    return results
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map(({ sound, similarity }) => ({ ...sound, similarity }));
   }
 }

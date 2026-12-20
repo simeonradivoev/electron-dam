@@ -322,6 +322,18 @@ test.describe.serial('MCP server', () => {
         durationSec: 2,
       },
     ]);
+    const count = async (args: object) =>
+      (
+        await callJsonTool('find_similar_sounds', {
+          id: 'Test Sounds/Mp3/gun_rifleShot_03.wav',
+          ...args,
+        })
+      ).length;
+    expect(await count({ bundle: 'doors' })).toBe(1);
+    expect(await count({ bundle: 'music' })).toBe(0);
+    expect(await count({ minDurationSec: 1, maxDurationSec: 3 })).toBe(1);
+    expect(await count({ minDurationSec: 30 })).toBe(0);
+    expect(await count({ minSoundSimilarity: 0.7 })).toBe(0);
     expect(
       (await callTool('find_similar_sounds', { id: 'Test Sounds/brick_wall.png' })).isError,
     ).toBe(true);
@@ -345,6 +357,13 @@ test.describe.serial('MCP server', () => {
     const get = (file: string) => ipcMainApiInvokeHandler(electronApp, 'getIndexedSound', file);
     expect(await get('Test Sounds/Mp3/gun_rifleShot_03.wav')).toMatchObject({ path: wav });
     expect(await get('Test Sounds/brick_wall.png')).toBeNull();
+    const getSimilar = (file: string) =>
+      ipcMainApiInvokeHandler(electronApp, 'getSimilarSounds', file, 5);
+    expect(await getSimilar('Test Sounds/Mp3/gun_rifleShot_03.wav')).toEqual([
+      { path: doors, similarity: expect.closeTo(0.6), seconds: undefined },
+    ]);
+    expect(await getSimilar('Test Sounds/brick_wall.png')).toEqual([]);
+    expect(await getSimilar('../secret.wav')).toEqual([]);
   });
 
   test('Searches by sound in the app', async () => {

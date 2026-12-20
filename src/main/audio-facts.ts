@@ -79,7 +79,8 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
-function measureSpectrum(samples: Float32Array, start: number, end: number, sampleRate: number) {
+/** The energy of each frequency up to half of the sample rate, without the constant part */
+export function getPowerSpectrum(samples: Float32Array, start: number, end: number) {
   const power = new Float64Array(FFT_SIZE / 2);
   const span = Math.max(0, end - start - FFT_SIZE);
   const frames = Math.min(MAX_FFT_FRAMES, Math.floor(span / (FFT_SIZE / 2)) + 1);
@@ -96,7 +97,11 @@ function measureSpectrum(samples: Float32Array, start: number, end: number, samp
       power[i] += re[i] * re[i] + im[i] * im[i];
     }
   }
+  return power;
+}
 
+function measureSpectrum(samples: Float32Array, start: number, end: number, sampleRate: number) {
+  const power = getPowerSpectrum(samples, start, end);
   let total = 0;
   let weighted = 0;
   let low = 0;

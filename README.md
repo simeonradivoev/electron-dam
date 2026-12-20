@@ -55,7 +55,7 @@ Agents such as Claude Code can search your project through a local [MCP](https:/
 | `library_overview` | Asset counts, metadata coverage and bundles |
 | `search_assets` | Ranked search by name, tags and sound, with type, bundle, duration, match rate and sound similarity filters, and a maximum number of matches. Copies in other formats are merged |
 | `list_folder` | Subfolders and assets of a folder or bundle, or all assets at any depth |
-| `find_similar_sounds` | Audio that sounds like a given file, with a minimum similarity and a maximum number of matches |
+| `find_similar_sounds` | Sounds or songs that are like a given one, with bundle, duration and similarity filters, a maximum number of matches, and an option to leave out its own bundle |
 | `get_asset` | File paths, license, metadata and measurements of up to 5 assets |
 | `preview_asset` | Images of textures, bundle covers and models you have viewed |
 
@@ -66,7 +66,8 @@ Finds audio by what it sounds like, for example "dull metal impact", even if the
 
 Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingface.co/laion/larger_clap_general) model (about 410 MB) once and then processes every sound on your computer, on the graphics card if possible. This takes a while on big libraries: an estimated 45 minutes for 9,000 sounds on an RTX 3080. Progress, time left and the resources it uses are shown there and in the task list. It can be stopped at any time and continued later, and new sounds are picked up the next time the project opens.
 
-* **Search page:** sounds that match are mixed into the results. **By Sound** ignores names completely, and **Find Similar Sounds** is in the context menus.
+* **Search page:** sounds that match are mixed into the results. **By Sound** only finds sounds, by what they sound like, and puts ones that also have the words in their name first.
+* **Similar sounds:** the details of a sound or song list the ones most like it, with **Show All** for the rest. **Find Similar Sounds** is also in the context menus. It compares what the model hears, such as the kind of sound, instruments and mood, and the length, brightness, noisiness and tone. Sounds processed by an older version are only compared by what the model hears until you click **Measure Sounds** in the settings, which reads all of them once.
 * **What it hears:** processed sounds are listed in the settings with words for what the model hears. The words are also shown where a sound is played.
 * **Tags:** once it is set up, generating metadata for sounds uses it, without Ollama. Tags come from names and descriptions that fit the sound, and from the [Universal Category System](https://universalcategorysystem.com) and AudioSet. Tags you added are kept.
 

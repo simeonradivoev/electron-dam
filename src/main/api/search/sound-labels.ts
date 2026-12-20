@@ -3,6 +3,7 @@ import { parse } from 'path';
 import log from 'electron-log/main';
 import { SoundIndex } from './sound-index';
 import { getModelFile, isSoundModelReady, soundModel } from './sound-model';
+import { dot } from './sound-scoring';
 import {
   Background,
   fitWord,
@@ -26,16 +27,10 @@ const MIN_BACKGROUND = 50;
 const MAX_BACKGROUND = 200;
 const MAX_KNOWN_WORDS = 5000;
 const MAX_WORD_SHARE = 0.1;
+/** Reading the labels is quick, but making them the first time isn't worth waiting for */
+const MAX_CENTER_WAIT_MS = 2000;
 
 const getLabelsFile = () => getModelFile('labels.json');
-
-function dot(a: Float32Array, b: Float32Array) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    sum += a[i] * b[i];
-  }
-  return sum;
-}
 
 async function readLabels(labels: SoundLabel[]): Promise<Float32Array[] | undefined> {
   try {
@@ -54,8 +49,8 @@ async function readLabels(labels: SoundLabel[]): Promise<Float32Array[] | undefi
 
 /**
  * Describes sounds with words, as the model can only tell how well given words fit. The words are
- * those of the vocabulary, and for tags also the ones in names and descriptions. Searches don't use
- * them.
+ * those of the vocabulary, and for tags also the ones in names and descriptions. Searches only use
+ * what the words have in common, to find the sounds that fit any of them.
  */
 export default class SoundLabels {
   private vocabulary: SoundVocabulary | undefined;
@@ -63,6 +58,8 @@ export default class SoundLabels {
   private loading: Promise<SoundVocabulary> | undefined;
 
   private lastFailure = 0;
+
+  private center: Float32Array | undefined;
 
   private vectors = new Map<string, Float32Array>();
 
@@ -83,6 +80,33 @@ export default class SoundLabels {
   /** Undefined until the labels are ready, which takes about half a minute the first time */
   getHeard(vector: Float32Array) {
     return this.getHeardLabels(vector)?.map(({ name }) => name);
+  }
+
+  /**
+   * The middle of all words. Sounds close to it fit nearly every word, so it's taken off what is
+   * searched for. Undefined until the labels are ready.
+   */
+  async getCenter() {
+    if (!this.vocabulary && Date.now() - this.lastFailure > RETRY_MS) {
+      const loading = this.load().catch((error) => log.warn('Could not load sound labels', error));
+      await Promise.race([
+        loading,
+        new Promise((resolve) => {
+          setTimeout(resolve, MAX_CENTER_WAIT_MS);
+        }),
+      ]);
+    }
+    const { vocabulary } = this;
+    if (vocabulary && !this.center) {
+      const center = new Float32Array(soundModel.dimensions);
+      vocabulary.labels.forEach((_, key) => {
+        this.vectors.get(key)!.forEach((value, i) => {
+          center[i] += value / vocabulary.labels.size;
+        });
+      });
+      this.center = center;
+    }
+    return this.center;
   }
 
   private getHeardLabels(vector: Float32Array) {

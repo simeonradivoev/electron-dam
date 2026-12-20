@@ -310,7 +310,7 @@ export function InitializeSearchApi(
       const ranked = rankSounds(
         query.startsWith(similarSoundsPrefix)
           ? await findSoundsLike(normalize(query.slice(similarSoundsPrefix.length)))
-          : await findSounds(query),
+          : await findSounds(query, true),
       );
       return { ranked: getPage(ranked), count: ranked.length };
     }

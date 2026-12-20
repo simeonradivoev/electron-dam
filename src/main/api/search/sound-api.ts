@@ -14,7 +14,7 @@ import { pathStat } from '../file-system-api';
 import { getSetting } from '../settings';
 import { getAllEntries, getEntry } from './Orama';
 import getAlternatesKey from './alternates';
-import { SoundEntry, SoundIndex, StoredSound } from './sound-index';
+import { needsTraits, SoundEntry, SoundIndex, StoredSound } from './sound-index';
 import SoundLabels from './sound-labels';
 import {
   deleteSoundModel,
@@ -24,23 +24,30 @@ import {
   getSoundDevice,
   getSoundWorkerPid,
   isSoundModelReady,
+  measureSoundFile,
   soundModel,
   soundModelBytes,
   SoundWorkerStopped,
   stopSoundWorker,
 } from './sound-model';
+import { createNameBonus, dot, rankSimilar } from './sound-scoring';
 import { SoundContext } from './sound-tags';
+import type { SoundTraits } from './sound-traits';
+import { getPrompt } from './sound-vocabulary';
 
 const SAVE_INTERVAL = 250;
 const MAX_CRASHES_IN_A_ROW = 3;
 const DETAIL_INTERVAL_MS = 1000;
 const GPU_INTERVAL_MS = 2000;
 const STOP_REASON = 'Project closed';
+/** How many of the closest sounds are compared in more ways */
+const SIMILAR_CANDIDATES = 200;
+const REFERENCE_SOUNDS = 1000;
 
 interface SoundProject {
   index: SoundIndex;
   embedText: (query: string) => Promise<Float32Array>;
-  embedFile: (path: string) => Promise<Float32Array>;
+  embedFile: (path: string) => Promise<{ vector: Float32Array; traits?: SoundTraits }>;
   projectDir: string;
   labels: SoundLabels;
   loaded: Promise<void>;
@@ -117,37 +124,76 @@ function formatTime(seconds: number) {
     : `${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }
 
-/** Undefined when nothing was indexed yet */
-export async function searchSounds(query: string, limit: number) {
+/**
+ * Undefined when nothing was indexed yet. Names only change the order, and are for when they aren't
+ * searched separately.
+ */
+export async function searchSounds(query: string, limit: number, useNames = false) {
   if (!current || current.index.size === 0 || !(await isSoundModelReady())) {
     return undefined;
   }
   try {
-    return current.index.query(await current.embedText(query), limit);
+    const { index, embedText, labels } = current;
+    const [vector, center] = await Promise.all([
+      embedText(getPrompt(query.trim())),
+      labels.getCenter(),
+    ]);
+    const getNameBonus = useNames ? createNameBonus(query) : () => 0;
+    return index.query(
+      vector,
+      limit,
+      (sound) => getNameBonus(sound.path) - (center ? dot(center, sound.vector) : 0),
+    );
   } catch (error) {
     log.error('Could not search sounds', error);
     return undefined;
   }
 }
 
-/** Undefined when nothing was indexed yet */
-export async function findSimilarSounds(entry: SearchEntrySchema, limit: number) {
+const references = new WeakMap<SoundIndex, { total: number; vectors: Float32Array[] }>();
+
+/** Spread out, as sounds of the same pack are next to each other. Made again as the index grows. */
+function getReference(index: SoundIndex) {
+  const sounds = index.getEntries().filter(({ vector }) => vector);
+  const existing = references.get(index);
+  if (existing && Math.abs(sounds.length - existing.total) <= existing.total * 0.05) {
+    return existing.vectors;
+  }
+  const size = Math.min(REFERENCE_SOUNDS, sounds.length);
+  const vectors = Array.from(
+    { length: size },
+    (_, i) => sounds[Math.floor((i * sounds.length) / size)].vector!,
+  );
+  references.set(index, { total: sounds.length, vectors });
+  return vectors;
+}
+
+/**
+ * Compares what the model hears and what was measured. Undefined when nothing was indexed yet. At
+ * most 200 are found, and only ones that are accepted.
+ */
+export async function findSimilarSounds(
+  entry: SearchEntrySchema,
+  limit: number,
+  accepts: (sound: SoundEntry) => boolean = () => true,
+) {
   if (!current || current.index.size === 0) {
     return undefined;
   }
   const { index, projectDir, embedFile } = current;
   const key = getAlternatesKey(entry);
-  let vector = index.getVector(key);
+  const stored = index.getEntry(key);
+  let { vector, traits } = stored ?? {};
   if (!vector) {
     if (!(await isSoundModelReady())) {
       return undefined;
     }
-    vector = await embedFile(new FilePath(projectDir, entry.path).absolute);
+    ({ vector, traits } = await embedFile(new FilePath(projectDir, entry.path).absolute));
   }
-  return index
-    .query(vector, limit + 1)
-    .filter((sound) => sound.key !== key)
-    .slice(0, limit);
+  const candidates = index.query(vector, SIMILAR_CANDIDATES, (sound) =>
+    sound.key !== key && accepts(sound) ? 0 : undefined,
+  );
+  return rankSimilar(candidates, traits, getReference(index)).slice(0, limit);
 }
 
 /** Undefined if the model isn't downloaded. Throws if the file can't be read. */
@@ -159,7 +205,7 @@ export async function tagSound(file: FilePath, context: SoundContext) {
   await project.loaded;
   const tag = async () => {
     const key = getAlternatesKey({ path: file.path, fileType: FileType.Audio });
-    const vector = project.index.getVector(key) ?? (await project.embedFile(file.absolute));
+    const vector = project.index.getVector(key) ?? (await project.embedFile(file.absolute)).vector;
     return project.labels.getTags(vector, context);
   };
   return tag().catch((error) => {
@@ -268,6 +314,7 @@ export function InitializeSoundApi(
       index.retain(new Set(sounds.keys()));
     }
     const outdated: SoundEntry[] = [];
+    const unmeasured: SoundEntry[] = [];
     for (const [key, path] of sounds) {
       signal.throwIfAborted();
       const stats = await pathStat(new FilePath(projectDir, path)).catch(() => undefined);
@@ -275,21 +322,24 @@ export function InitializeSoundApi(
         const entry = { key, path, size: stats.size, mtimeMs: stats.mtimeMs };
         if (!index.isCurrent(entry)) {
           outdated.push(entry);
+        } else if (needsTraits(index.getEntry(key)!)) {
+          unmeasured.push(entry);
         }
       }
     }
-    return outdated;
+    return { outdated, unmeasured };
   }
 
-  /** Without a vector if it failed. A crash is tried again once, as it may not be its fault. */
-  async function embedOrCrash(
+  /** Without a result if it failed. A crash is tried again once, as it may not be its fault. */
+  async function processOrCrash<T>(
     entry: SoundEntry,
+    process: (path: string) => Promise<T>,
     signal: AbortSignal,
-  ): Promise<{ vector?: Float32Array; error?: string; crashed?: boolean }> {
+  ): Promise<{ result?: T; error?: string; crashed?: boolean }> {
     let message = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        return { vector: await project.embedFile(new FilePath(projectDir, entry.path).absolute) };
+        return { result: await process(new FilePath(projectDir, entry.path).absolute) };
       } catch (error) {
         signal.throwIfAborted();
         message = (error as Error).message;
@@ -302,16 +352,18 @@ export function InitializeSoundApi(
     return { error: message, crashed: true };
   }
 
-  async function indexSounds(signal: AbortSignal, progress: ProgressReporter) {
-    const outdated = await findOutdated(signal);
+  async function indexSounds(measureOld: boolean, signal: AbortSignal, progress: ProgressReporter) {
+    const found = await findOutdated(signal);
+    const { outdated } = found;
+    const unmeasured = measureOld ? found.unmeasured : [];
     run = {
       phase: 'indexing',
       downloadedBytes: soundModelBytes,
       started: Date.now(),
       done: 0,
-      total: outdated.length,
+      total: outdated.length + unmeasured.length,
     };
-    if (outdated.length === 0) {
+    if (run.total === 0) {
       return;
     }
 
@@ -320,15 +372,34 @@ export function InitializeSoundApi(
     // Aborting should free the resources right away instead of finishing the current sound
     signal.addEventListener('abort', stopSoundWorker, { once: true });
     try {
-      for (const entry of outdated) {
+      const processSound = async (entry: SoundEntry) => {
+        const { result, error, crashed } = await processOrCrash(entry, project.embedFile, signal);
+        const unmeasurable = result && !result.traits ? true : undefined;
+        index.set({ ...entry, error, traits: result?.traits, unmeasurable }, result?.vector);
+        return crashed;
+      };
+      // Sounds from before they were measured keep their vector, which takes much longer to make
+      const measureSound = async (entry: SoundEntry) => {
+        const { result, crashed } = await processOrCrash(
+          entry,
+          (path) => measureSoundFile(getDevice(), path),
+          signal,
+        );
+        index.setTraits(entry.key, result);
+        return crashed;
+      };
+      const work = [
+        ...outdated.map((entry) => ({ entry, process: processSound })),
+        ...unmeasured.map((entry) => ({ entry, process: measureSound })),
+      ];
+      for (const { entry, process } of work) {
         signal.throwIfAborted();
         run.currentPath = entry.path;
-        const { vector, error, crashed } = await embedOrCrash(entry, signal);
+        const crashed = await process(entry);
         crashes = crashed ? crashes + 1 : 0;
         if (crashes >= MAX_CRASHES_IN_A_ROW) {
           throw new Error('Sound search keeps crashing. Try another Embedding Device.');
         }
-        index.set({ ...entry, error }, vector);
         run.done += 1;
         if (Date.now() - lastDetail > DETAIL_INTERVAL_MS) {
           lastDetail = Date.now();
@@ -356,7 +427,8 @@ export function InitializeSoundApi(
     });
   }
 
-  function start() {
+  /** Measuring old sounds reads the whole library, so that's only done when the user asks for it */
+  function start(measureOld = false) {
     if (running) {
       return;
     }
@@ -378,7 +450,7 @@ export function InitializeSoundApi(
           if (!(await isSoundModelReady())) {
             await download(signal, progress);
           }
-          await indexSounds(signal, progress);
+          await indexSounds(measureOld, signal, progress);
         } catch (error) {
           // The user cancelled it, either here or in the list of tasks
           if (signal.aborted && controller.signal.reason !== STOP_REASON) {
@@ -413,7 +485,7 @@ export function InitializeSoundApi(
       await running;
     }
     store.set('soundSearch', 'on');
-    start();
+    start(true);
   };
   api.stopSoundSearch = () => stop();
   api.deleteSoundSearch = async () => {
@@ -437,6 +509,7 @@ export function InitializeSoundApi(
       currentPath: run?.currentPath,
       ...getSoundCounts(),
       failed: index.failedCount,
+      unmeasured: index.unmeasuredCount,
       ...getSpeed(),
       downloadedBytes: run?.phase === 'downloading' ? run.downloadedBytes : undefined,
       modelReady,
@@ -471,6 +544,21 @@ export function InitializeSoundApi(
       total: matching.length,
       sounds: matching.slice(-limit).reverse().map(describeSound),
     };
+  };
+
+  api.getSimilarSounds = async (file, limit) => {
+    await loaded;
+    const asset = getEntry(normalize(file));
+    // Only ones that were processed, as looking at a file shouldn't start the model
+    if (asset?.fileType !== FileType.Audio || !index.getVector(getAlternatesKey(asset))) {
+      return [];
+    }
+    const sounds = await findSimilarSounds(asset, limit);
+    return (sounds ?? []).map(({ path, similarity, traits }) => ({
+      path,
+      similarity,
+      seconds: traits?.seconds,
+    }));
   };
 
   // Otherwise the process disappearing looks like a crash
