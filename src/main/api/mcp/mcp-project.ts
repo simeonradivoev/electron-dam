@@ -1,7 +1,11 @@
+import type { CollectionsStore } from '../collections-api';
+
 /** What the MCP tools can see of the open project */
 export interface McpProject {
   projectDir: string;
   indexing: boolean;
+  /** Set once the project's handlers are registered */
+  collections?: CollectionsStore;
 }
 
 let current: McpProject | undefined;

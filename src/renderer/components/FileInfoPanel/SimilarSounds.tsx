@@ -1,4 +1,4 @@
-import { Button, Icon } from '@blueprintjs/core';
+import { Button, Icon, Menu, MenuItem, showContextMenu } from '@blueprintjs/core';
 import { useQuery } from '@tanstack/react-query';
 import cn from 'classnames';
 import { basename, normalize } from 'pathe';
@@ -10,6 +10,7 @@ import { getIcon } from 'renderer/scripts/file-tree';
 import { QueryKeys } from 'renderer/scripts/utils';
 import { similarSoundsPrefix } from 'shared/constants';
 import { useLocalStorage } from 'usehooks-ts';
+import AddToCollectionMenu, { useCollections } from '../Collections/AddToCollectionMenu';
 
 const MAX_SHOWN = 6;
 
@@ -20,7 +21,7 @@ function formatSeconds(seconds: number) {
     : `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-function SoundThumbnail({ path }: { path: string }) {
+export function SoundThumbnail({ path }: { path: string }) {
   const [valid, setValid] = useState(true);
   useEffect(() => setValid(true), [path]);
   return valid ? (
@@ -49,6 +50,8 @@ export default function SimilarSounds({ path }: { path: string }) {
     queryFn: () => window.api.getSimilarSounds(path, MAX_SHOWN),
     staleTime: 0,
   });
+
+  const { data: collections } = useCollections();
 
   useEffect(() => setPlaying(undefined), [path]);
 
@@ -98,6 +101,34 @@ export default function SimilarSounds({ path }: { path: string }) {
               title={sound.path}
               draggable
               onDragStart={(e) => startFileDrag(e, [sound.path])}
+              onContextMenu={(e) =>
+                showContextMenu({
+                  content: (
+                    <Menu>
+                      <MenuItem
+                        icon="folder-open"
+                        text="View In Explorer"
+                        onClick={() => viewInExplorer(sound.path)}
+                      />
+                      <MenuItem
+                        icon="volume-up"
+                        text="Find Similar Sounds"
+                        onClick={() =>
+                          navigate(
+                            `/search/${encodeURIComponent(similarSoundsPrefix + normalize(sound.path))}/0`,
+                          )
+                        }
+                      />
+                      <AddToCollectionMenu
+                        paths={[sound.path]}
+                        collections={collections}
+                        onCreated={(id) => navigate(`/collections/${encodeURIComponent(id)}`)}
+                      />
+                    </Menu>
+                  ),
+                  targetOffset: { left: e.clientX, top: e.clientY },
+                })
+              }
             >
               <button
                 type="button"

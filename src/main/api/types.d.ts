@@ -409,6 +409,27 @@ declare global {
     includeGames?: boolean;
   }
 
+  /** A list of assets the user put together for later, kept in the project's database */
+  interface AssetCollectionSummary {
+    id: string;
+    name: string;
+    description?: string;
+    itemCount: number;
+    createdAt: number;
+    updatedAt: number;
+  }
+  interface AssetCollectionItem {
+    /** Project-relative path */
+    path: string;
+    addedAt: number;
+    fileType?: FileType;
+    /** The file was moved or removed since it was added */
+    missing: boolean;
+  }
+  interface AssetCollection extends Omit<AssetCollectionSummary, 'itemCount'> {
+    items: AssetCollectionItem[];
+  }
+
   type MatchingKeys<Source, Value> = {
     [Key in keyof Source]: Source[Key] extends Value ? Key : never;
   }[keyof Source];

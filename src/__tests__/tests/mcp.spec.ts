@@ -182,8 +182,23 @@ test.describe.serial('MCP server', () => {
       'find_similar_sounds',
       'get_asset',
       'preview_asset',
+      'list_collections',
+      'get_collection',
+      'create_collection',
+      'update_collection',
+      'add_to_collection',
+      'remove_from_collection',
+      'delete_collection',
     ]);
     tools.forEach((t: any) => expect(t.inputSchema.type).toBe('object'));
+    const changing = tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => t.name);
+    expect(changing).toEqual([
+      'create_collection',
+      'update_collection',
+      'add_to_collection',
+      'remove_from_collection',
+      'delete_collection',
+    ]);
   });
 
   test('Describes the library', async () => {
@@ -454,6 +469,54 @@ test.describe.serial('MCP server', () => {
     const ids = ['../secret.wav', path.join(tempDir, 'secret.wav'), 'dam-database.db'];
     const results = await Promise.all(ids.map((id) => callTool('get_asset', { ids: [id] })));
     results.forEach((result) => expect(result.isError).toBe(true));
+  });
+
+  test('Manages collections', async () => {
+    const wav = path.join('Test Sounds', 'Wav', 'gun_rifleShot_03.wav');
+    const image = path.join('Test Sounds', 'brick_wall.png');
+    expect(await callJsonTool('list_collections')).toEqual([]);
+    const created = await callJsonTool('create_collection', {
+      name: 'Guns',
+      description: 'For the shooting range',
+      ids: ['Test Sounds/Wav/gun_rifleShot_03.wav'],
+    });
+    expect(created).toMatchObject({ name: 'Guns', itemCount: 1 });
+    // Also by name, and files already in it are skipped
+    expect(
+      await callJsonTool('add_to_collection', { collection: 'guns', ids: [wav, image] }),
+    ).toEqual({ added: 1 });
+    expect(await callJsonTool('get_collection', { collection: created.id, limit: 1 })).toEqual({
+      id: created.id,
+      name: 'Guns',
+      description: 'For the shooting range',
+      itemCount: 2,
+      nextOffset: 1,
+      items: [{ id: wav, type: 'Audio' }],
+    });
+    // The app sees what agents change
+    const inApp = (await ipcMainApiInvokeHandler(electronApp, 'getCollection', created.id)) as any;
+    expect(inApp.items.map((i: any) => i.path)).toEqual([wav, image]);
+
+    // Only indexed files
+    const errors = await Promise.all([
+      callTool('add_to_collection', { collection: 'Guns', ids: ['../secret.wav'] }),
+      callTool('add_to_collection', { collection: 'Guns', ids: ['Test Sounds'] }),
+      callTool('add_to_collection', { collection: 'Nothing', ids: [wav] }),
+      callTool('create_collection', { name: 'GUNS' }),
+    ]);
+    errors.forEach((result) => expect(result.isError).toBe(true));
+
+    expect(
+      await callJsonTool('update_collection', { collection: 'Guns', name: 'Rifles' }),
+    ).toMatchObject({ name: 'Rifles', description: 'For the shooting range' });
+    expect(
+      await callJsonTool('remove_from_collection', { collection: 'Rifles', ids: [image] }),
+    ).toEqual({ removed: 1 });
+    expect(await callJsonTool('list_collections')).toEqual([
+      expect.objectContaining({ name: 'Rifles', itemCount: 1 }),
+    ]);
+    await callJsonTool('delete_collection', { collection: 'Rifles' });
+    expect(await callJsonTool('list_collections')).toEqual([]);
   });
 
   test('Stops and replaces tokens', async () => {

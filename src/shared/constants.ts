@@ -218,6 +218,16 @@ export const channelsSchema = {
     scanDuplicates: {} as ChannelGetter<DuplicatesScan>,
     removeDuplicates: {} as ChannelGetter<DuplicateRemovalResult, [removals: DuplicateRemoval[]]>,
     openDuplicatesReport: {} as ChannelGetter<void, [reportPath: string]>,
+    getCollections: {} as ChannelGetter<AssetCollectionSummary[]>,
+    getCollection: {} as ChannelGetter<AssetCollection | null, [id: string]>,
+    createCollection: {} as ChannelGetter<AssetCollectionSummary, [name: string, paths?: string[]]>,
+    updateCollection: {} as ChannelGetter<
+      AssetCollectionSummary,
+      [id: string, changes: { name?: string; description?: string }]
+    >,
+    deleteCollection: {} as ChannelGetter<void, [id: string]>,
+    addToCollection: {} as ChannelGetter<number, [id: string, paths: string[]]>,
+    removeFromCollection: {} as ChannelGetter<number, [id: string, paths: string[]]>,
   },
   on: {
     fileAdded: {} as ChannelSub<[path: string]>,
@@ -227,6 +237,8 @@ export const channelsSchema = {
     folderUnlinked: {} as ChannelSub<[path: string]>,
     onTasksUpdate: {} as ChannelSub<[updateType: TaskUpdateType, tasks: TaskMetadata[]]>,
     onUpdateNotification: {} as ChannelSub<[info: VersionCheck]>,
+    /** Also when an agent changed them through the MCP server */
+    collectionsChanged: {} as ChannelSub<[]>,
   },
 };
 

@@ -27,7 +27,7 @@ npx prettier --check "src/**/*.{ts,tsx}"
 
 ### Tests
 
-Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `duplicates.spec.ts` sets `DAM_TEST_TRASH_DIR`, so removed files go to a folder instead of the Recycle Bin. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. `ASSETSTORE_CACHE_PATH` keeps them away from Unity's real downloads. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
+Tests are in `src/__tests__/tests`. They launch `release/app/dist/main/main.js` with `DAM_PROJECT_DIR` set to a temporary project and call IPC handlers directly through `ipcMainApiInvokeHandler`; there are no UI tests. `bundles.spec.ts` uses a copy of `src/__tests__/assets`; never open the tracked one, as the app saves to it. `mcp.spec.ts` talks to the MCP server over HTTP. `duplicates.spec.ts` sets `DAM_TEST_TRASH_DIR`, so removed files go to a folder instead of the Recycle Bin. `collections.spec.ts` covers the collections IPC and that they survive reopening the project. `migrations.spec.ts` opens old, damaged and newer projects, and `storage.spec.ts` and `sound-tags.spec.ts` test `src/main/storage` and `sound-tags.ts` without the app. `ASSETSTORE_CACHE_PATH` keeps them away from Unity's real downloads. Tests assert exact counts (e.g. 2 bundles), so fixture changes can break them.
 
 ### Environment variables
 
@@ -53,6 +53,7 @@ src/
       file-system-api.ts  traversal, metadata files, zip entries, index registry
       file-watcher.ts     one native recursive fs.watch for the project
       duplicates-api.ts   finds duplicate files, packs and sounds, removes them to the Recycle Bin
+      collections-api.ts  collections of files kept for later, shared by IPC and MCP
       bundles-api.ts      bundle CRUD, download, export, home page stats
       bundles/            importers: Humble Bundle, Fab, Unity, itch.io (all but the first share store-importer.ts)
       file-info-api.ts    details for a single file
@@ -112,6 +113,7 @@ Data lives beside the user's assets in readable formats, by design:
 | Folder bundle                                               | `<folder>/bundle.json`, optional `Preview.*` and `Readme.md` |
 | Zip bundle                                                  | `<name>.zip.bundle.json` next to the zip                     |
 | Virtual bundles (no local files)                            | `bundles` collection in `<project>/dam-database.db` (LokiJS) |
+| Collections of files                                        | `assetCollections` collection in `dam-database.db`           |
 | Thumbnails, search and sound index, hashes of duplicates    | `<project>/.cache/`                                          |
 | Copies of what migrations changed                           | `<project>/.dam-backup/<time>/**/*.bak`                      |
 | Duplicate reports and removal logs (Markdown)               | `<project>/.dam-reports/`                                    |
@@ -152,6 +154,7 @@ Data lives beside the user's assets in readable formats, by design:
 - `api/mcp` serves agents over stateless Streamable HTTP on `127.0.0.1`. `mcp-api.ts` is global and follows the `mcpEnabled` / `mcpPort` settings; `mcp-project.ts` holds the open project, set in `LoadDatabaseExact` and cleared on `close`.
 - `mcp-server.ts` implements the protocol by hand (tools only) and checks the token, `Host` and `Origin`. Keep those checks for anything added.
 - Add tools in `mcp-tools.ts` with `defineTool`. They are read-only, take ids from the search index only (`requireEntry`), and throw `McpToolError` for messages meant for the agent. Keep results small; clients cap them.
+- Collections are the one exception: their tools change the `assetCollections` table through the same store as the UI (`McpProject.collections`) and declare it with `changes`, which sets the tool's annotations. Nothing else may be written through MCP, and never the user's files.
 - Present machine written metadata as unverified, and only call something measured if it comes from the file itself.
 - When a tool or its results change, update `mcpInstructions` too: it's all agents know about how far to trust them.
 

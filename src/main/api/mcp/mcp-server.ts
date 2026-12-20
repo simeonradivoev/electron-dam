@@ -21,6 +21,8 @@ export interface McpTool {
   description: string;
   input: ZodTypeAny;
   call: (args: unknown) => Promise<McpContent[]>;
+  /** Tools are read-only unless they say what they change */
+  changes?: { destructive: boolean; idempotent: boolean };
 }
 
 /** Validates the arguments before they reach the tool */
@@ -145,12 +147,20 @@ async function handleMethod(options: McpServerOptions, method: string, params: P
       return {};
     case 'tools/list':
       return {
-        tools: options.tools.map(({ name, title, description, input }) => ({
+        tools: options.tools.map(({ name, title, description, input, changes }) => ({
           name,
           title,
           description,
           inputSchema: zodToJsonSchema(input, { $refStrategy: 'none' }),
-          annotations: { title, readOnlyHint: true, openWorldHint: false },
+          annotations: changes
+            ? {
+                title,
+                readOnlyHint: false,
+                destructiveHint: changes.destructive,
+                idempotentHint: changes.idempotent,
+                openWorldHint: false,
+              }
+            : { title, readOnlyHint: true, openWorldHint: false },
         })),
       };
     case 'tools/call':

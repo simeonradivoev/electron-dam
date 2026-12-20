@@ -28,6 +28,7 @@ import { FileType, searchIndexTask, similarSoundsPrefix } from 'shared/constants
 import { useLocalStorage, useSessionStorage } from 'usehooks-ts';
 import '../../App.scss';
 import { useApp } from '../../contexts/AppContext';
+import AddToCollectionMenu, { useCollections } from '../Collections/AddToCollectionMenu';
 import FileInfoPanel from '../FileInfoPanel/FileInfoPanel';
 import SearchResultEntry from './SearchResultEntry';
 
@@ -170,6 +171,7 @@ function SearchPage() {
     queryFn: () => window.api.getSoundSearchStatus(),
   });
   const hasSounds = !!soundSearch && soundSearch.indexed > 0;
+  const { data: collections } = useCollections();
   const bySound = hasSounds && searchesBySound;
 
   // It can be changed from other places, like when looking for similar sounds
@@ -203,6 +205,17 @@ function SearchPage() {
     return 0;
   }, [searchQuery.data?.count, searchQuery.data?.pageSize]);
 
+  /** The selected files if the file is one of them, without bundles as collections hold files */
+  const getCollectionTargets = (path: string) => {
+    if (!selected?.includes(path)) {
+      return [path];
+    }
+    const types = new Map(
+      searchQuery.data?.nodes.map((n) => [n.nodeData?.path, n.nodeData?.fileType]),
+    );
+    return selected.filter((p) => types.get(p) !== FileType.Bundle);
+  };
+
   const contextMenu = (node: TreeNodeInfo<SearchEntryResult>): JSX.Element => {
     return (
       <Menu>
@@ -221,6 +234,13 @@ function SearchPage() {
             onClick={() =>
               navigate({ pathname: getSearchPath(similarSoundsPrefix + node.nodeData!.path, 0) })
             }
+          />
+        )}
+        {node.nodeData && node.nodeData.fileType !== FileType.Bundle && (
+          <AddToCollectionMenu
+            paths={getCollectionTargets(node.nodeData.path)}
+            collections={collections}
+            onCreated={(id) => navigate(`/collections/${encodeURIComponent(id)}`)}
           />
         )}
         {node.nodeData && node.nodeData?.fileType === FileType.Bundle && (

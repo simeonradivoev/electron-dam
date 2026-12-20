@@ -29,6 +29,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Asset exporting
 * Dragging files and folders into other apps, such as Unity, as if from File Explorer
 * Finding and removing duplicate files, packs and sounds
+* Collections of sounds and other files to keep for later
 * Local MCP server so AI agents can find assets
 
 ## Supported formats
@@ -43,7 +44,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 I keep a minimal [wiki](https://github.com/simeonradivoev/electron-dam/wiki) as most features I've tried to make evident as much as I can in the UX or by adding tooltip all over the place.
 
 ## AI Agents (MCP)
-Agents such as Claude Code can search your project through a local [MCP](https://modelcontextprotocol.io) server. It is read only, off by default, only reachable from your own computer and runs while the app is open.
+Agents such as Claude Code can search your project through a local [MCP](https://modelcontextprotocol.io) server. Apart from collections it is read only. It is off by default, only reachable from your own computer and runs while the app is open.
 
 1. Enable **MCP Server** in **Settings > Agents** and save.
 2. Copy the connect command shown there and run it in a terminal. It looks like this:
@@ -59,6 +60,8 @@ Agents such as Claude Code can search your project through a local [MCP](https:/
 | `find_similar_sounds` | Sounds or songs that are like a given one, with bundle, duration and similarity filters, a maximum number of matches, and an option to leave out its own bundle |
 | `get_asset` | File paths, license, metadata and measurements of up to 5 assets |
 | `preview_asset` | Images of textures, bundle covers and models you have viewed |
+| `list_collections`, `get_collection` | Your collections and the files in them |
+| `create_collection`, `update_collection`, `add_to_collection`, `remove_from_collection`, `delete_collection` | Make, rename and describe collections, and add or remove files. Files themselves are never changed |
 
 Most agents can't hear, so audio is decoded and measured for them: length, silence, loudness, attack, decay, brightness, number of events and how well it loops. Assets inside zip files are not searchable yet.
 
@@ -85,8 +88,15 @@ Each scan writes a report with steps to follow to `.dam-reports` in the project.
 
 Removed files and packs go to the Recycle Bin, together with their tags and descriptions. Right before that, each file is compared byte for byte with a copy that stays, and skipped if there is none. A pack is skipped if it also holds files the app doesn't list, like documents, as they would be lost with it. A log of what was moved and where the copies are is written next to the report.
 
+## Collections
+**Collections** in the side menu keep sounds and other files you want to use later, such as the sounds picked for a level. Add files with **Add to Collection** in the context menu of the explorer, of search results (all selected files at once) and of similar sounds, either to an existing collection or a new one.
+
+On the collections page you can rename a collection and give it a description by clicking them, play sounds, drag files into other apps, and remove files with the cross, the context menu or the Delete key, which can be undone from the message that follows. Files that were moved or deleted since are marked as missing and can be removed all at once. Deleting a collection keeps its files.
+
+Agents can use collections through the MCP server, for example to put together sounds you asked for, and the page updates when they do.
+
 ## Your Data
-Tags, descriptions and bundles are stored in readable files next to your assets, and older projects keep working. If opening one has to change files, they are first copied to `.dam-backup` in the project. Everything in `.cache` can be deleted and is made again. Duplicate reports are written to `.dam-reports`.
+Tags, descriptions and bundles are stored in readable files next to your assets, and collections in the project's `dam-database.db`, and older projects keep working. If opening one has to change files, they are first copied to `.dam-backup` in the project. Everything in `.cache` can be deleted and is made again. Duplicate reports are written to `.dam-reports`.
 
 ## Roadmap
 You can check the [Enchantments](https://github.com/simeonradivoev/electron-dam/issues?q=is%3Aissue%20state%3Aopen%20label%3Aenhancement) but mostly I add things I find useful or missing. I am more of a hands off person as I have lots of active projects, so I may not be consistent but I did try and make the asset management be file based avoiding losses on tool change. 

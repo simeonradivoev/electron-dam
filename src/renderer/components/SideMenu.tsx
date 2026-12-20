@@ -125,6 +125,15 @@ function SideMenu() {
         icon="duplicate"
       />
       <Button
+        title="Collections"
+        variant="minimal"
+        active={!!useMatch('collections/*')}
+        onClick={() => {
+          navigate('/collections');
+        }}
+        icon="bookmark"
+      />
+      <Button
         title={`Search (${searchQuery})`}
         variant="minimal"
         active={!!useMatch('search/*')}

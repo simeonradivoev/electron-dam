@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { useMatch, useNavigate } from 'react-router-dom';
+import { useCollectionsSync } from 'renderer/components/Collections/AddToCollectionMenu';
 import { BuildNodeQueries } from 'renderer/scripts/file-tree';
 import {
   GetSelectedTags,
@@ -72,6 +73,7 @@ export function AppContextProvider({
   );
 
   BuildNodeQueries(projectDir, database);
+  useCollectionsSync();
 
   const [sideBarSize, setSideBarSize] = useState<number>(
     Number(window.localStorage.getItem('sideBarSize') ?? 30),

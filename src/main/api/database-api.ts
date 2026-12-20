@@ -19,6 +19,7 @@ import InitializeAccounts from './accounts';
 import InitializeBundlesApi from './bundles-api';
 import InitializeThumbnailCache from './cache/thumbnail-cache';
 import { InitializeDatabaseCallbacks } from './callbacks';
+import InitializeCollectionsApi from './collections-api';
 import InitializeDuplicatesApi from './duplicates-api';
 import InitializeFileInfoApi from './file-info-api';
 import InitializeFileSystemApi from './file-system-api';
@@ -120,6 +121,12 @@ function LoadDatabaseExact(
           InitializeBundlesApi(importers, api, store, database);
           InitializeSearchApi(api, store, database, fileSystemApi.fileIndexRegistry);
           InitializeDuplicatesApi(api, store);
+          mcp.project.collections = InitializeCollectionsApi(
+            api,
+            apiCallbacks,
+            database,
+            directory,
+          );
 
           const soundApi = InitializeSoundApi(api, store, directory);
           startSounds = soundApi.startAutomatically;

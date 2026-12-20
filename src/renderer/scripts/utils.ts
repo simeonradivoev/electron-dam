@@ -71,6 +71,7 @@ export const QueryKeys = {
   importCollections: 'importCollections',
   unityPackages: 'unityPackages',
   duplicates: 'duplicates',
+  collections: 'collections',
 };
 
 /** Message of an error thrown in the main process, without what Electron puts before it */

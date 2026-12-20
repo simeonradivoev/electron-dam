@@ -6,6 +6,7 @@ import { NavigateFunction } from 'react-router-dom';
 import { AppToaster, ShowAppToaster } from 'renderer/scripts/toaster';
 import { QueryKeys } from 'renderer/scripts/utils';
 import { AutoTagType, similarSoundsPrefix } from 'shared/constants';
+import AddToCollectionMenu, { useCollections } from '../Collections/AddToCollectionMenu';
 
 interface Params {
   assetPath: string;
@@ -57,6 +58,8 @@ export default function FileContextMenu({
     queryKey: [QueryKeys.indexedSounds, 'labels', assetPath],
     queryFn: () => window.api.getIndexedSound(assetPath),
   });
+
+  const { data: collections } = useCollections();
 
   const handleBundleEdit = useCallback(
     (id: string) => {
@@ -300,6 +303,11 @@ export default function FileContextMenu({
           }
         />
       )}
+      <AddToCollectionMenu
+        paths={[assetPath]}
+        collections={collections}
+        onCreated={(id) => navigate(`/collections/${encodeURIComponent(id)}`)}
+      />
       <MenuDivider />
       {describeMenu}
       {clearMenu}
