@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [1.2.0](https://github.com/simeonradivoev/electron-dam/compare/v1.1.1...v1.2.0) (2026-12-20)
+
+
+### Features
+
+* add filtering to the bundles page ([7f75d3c](https://github.com/simeonradivoev/electron-dam/commit/7f75d3c6406a27a866441943d62662c4e6e255ee))
+* add local MCP server so agents can find assets ([f782d2e](https://github.com/simeonradivoev/electron-dam/commit/f782d2e7b15aba08bd209692efd1f040411f1d24))
+* add tested migrations that keep existing libraries safe ([2dad217](https://github.com/simeonradivoev/electron-dam/commit/2dad217b2486e2c31543ced571d8fe1fd2c8c4b9))
+* find and remove duplicates, and open large libraries faster ([8d7367d](https://github.com/simeonradivoev/electron-dam/commit/8d7367d374223c369fa90c6f6a837e19216e9f7f))
+* find sounds in search and tag them without Ollama ([ffa23ec](https://github.com/simeonradivoev/electron-dam/commit/ffa23ec18a7ad9f3f0b40207fd8560bef0fff820))
+* import from itch.io and Unity packages, and download archives ([3aea476](https://github.com/simeonradivoev/electron-dam/commit/3aea47618d518119e53adb8c18036bceeca10f0e))
+* import owned Fab and Unity Asset Store assets ([0a6b942](https://github.com/simeonradivoev/electron-dam/commit/0a6b942b0901362c6292e07a732b1ab754f93069))
+* keep sounds and other files in collections, also through MCP ([30ea72d](https://github.com/simeonradivoev/electron-dam/commit/30ea72dfe34dabe0cc0c4faca2fddbb7f957f90f))
+* let agents list folders and limit matches, with shorter responses ([2851a37](https://github.com/simeonradivoev/electron-dam/commit/2851a37f3c62618bcf5e3184f34fa0b49a745690))
+* list similar sounds and songs, and find sounds better by description ([f4ebc69](https://github.com/simeonradivoev/electron-dam/commit/f4ebc691cfd05257fc26936a632136a14931ca02))
+* preview 3D animations ([4aa2b4a](https://github.com/simeonradivoev/electron-dam/commit/4aa2b4a678cf6b8ad5e640384827e48db9496087))
+* search sounds by what they sound like ([4aeb913](https://github.com/simeonradivoev/electron-dam/commit/4aeb9131e3fee57dd92d55368dbae7322ef06334))
+* show processed sounds and what sound search hears in them ([9ba733e](https://github.com/simeonradivoev/electron-dam/commit/9ba733e284080c0048d34cdb992643edf7439d9d))
+* show similar sounds as tiles, drag files into other apps, and select all near-identical sounds ([43ac4c8](https://github.com/simeonradivoev/electron-dam/commit/43ac4c81bf2bc572d2c3abcf95417ab389a6f799))
+
+
+### Bug Fixes
+
+* feed the audio tagger correct samples ([c1931db](https://github.com/simeonradivoev/electron-dam/commit/c1931dba17122f5b8f4ba46ef9c3f4ef47416386))
+* fix bundle export, thumbnail cache and project path handling ([0884290](https://github.com/simeonradivoev/electron-dam/commit/088429010d628ceec9bd7f84764c65f670de8ee6))
+* keep the order, scroll position and selection of the explorer tree ([c931fe5](https://github.com/simeonradivoev/electron-dam/commit/c931fe5c6ee72182195fb92309493cfceca1e293))
+* reuse the search index between launches and show what is being loaded ([fd3ca35](https://github.com/simeonradivoev/electron-dam/commit/fd3ca353032dad00c30620b886eabf566c4b5562))
+* save audio previews in projects without thumbnails ([913db78](https://github.com/simeonradivoev/electron-dam/commit/913db78e509a4d07d9287a8cd172df2824cd7519))
+* search crashing in untagged projects and missing parts of names ([ea16a40](https://github.com/simeonradivoev/electron-dam/commit/ea16a40d52959cf49e2ac5fe18d2c7a6de094259))
+* update only the assets that changed in the saved search index ([19f343c](https://github.com/simeonradivoev/electron-dam/commit/19f343caf73fdcbfa14fc27acf6b2af86bc9336d))
+
 ### [1.1.1](https://github.com/simeonradivoev/electron-dam/compare/v1.1.0...v1.1.1) (2026-05-19)
 
 
