@@ -1,7 +1,7 @@
 import { Dirent, existsSync, ObjectEncodingOptions, Stats } from 'fs';
 import { access, readdir, lstat, opendir, stat } from 'fs/promises';
 import path, { basename, dirname, extname, normalize } from 'path';
-import { app, shell } from 'electron';
+import { app, nativeImage, shell, webContents } from 'electron';
 import log from 'electron-log/main';
 import Store from 'electron-store';
 import { assetFormat, bundleFormat } from 'main/storage/formats';
@@ -13,6 +13,8 @@ import {
   writeStoredFile,
 } from 'main/storage/json-file';
 import StreamZip from 'node-stream-zip';
+// Electron reads paths with .asar in them as archives, and users can have such files
+import originalFs from 'original-fs';
 // This IS built-in to Node.js
 import {
   BundleMetaFile,
@@ -30,6 +32,7 @@ import {
   TypedEventEmitter,
   ensureForwardPath,
   foreachAsync,
+  getAssetPath,
   getProjectDir,
   getZipParentFs,
   ignoredFilesMatch,
@@ -886,6 +889,33 @@ async function getParentTags(filePath: FilePath): Promise<string[]> {
   return Array.from(parentTags);
 }
 
+let dragIcon: Electron.NativeImage | undefined;
+
+/**
+ * Drags files and folders of the project into other apps, which get them as they would from the
+ * system's file manager. Zip entries and virtual bundles have no file, so they are left out.
+ */
+function startFileDrag(projectDir: string, paths: string[]) {
+  const files = paths
+    .map((p) => path.resolve(projectDir, normalize(p)))
+    .filter((file) => {
+      const relative = path.relative(projectDir, file);
+      return (
+        relative !== '' &&
+        !relative.startsWith('..') &&
+        !path.isAbsolute(relative) &&
+        originalFs.existsSync(file)
+      );
+    });
+  // The drag starts in the window it was called from, which has the focus while dragging
+  const sender = webContents.getFocusedWebContents();
+  if (files.length === 0 || !sender) {
+    return;
+  }
+  dragIcon ??= nativeImage.createFromPath(getAssetPath('icon.png')).resize({ width: 32 });
+  sender.startDrag({ file: files[0], files, icon: dragIcon });
+}
+
 /* ----------------------------- Initialize API  ----------------------------- */
 export default function InitializeFileSystemApi(
   api: MainIpcGetter,
@@ -1042,6 +1072,7 @@ export default function InitializeFileSystemApi(
   api.getFileChildrenPaths = (p) => getChildrenPaths(new FilePath(projectDir, normalize(p)));
   api.getFileChildren = (p) => getChildren(new FilePath(projectDir, normalize(p)));
   api.openPath = (p) => onOpenPath(new FilePath(projectDir, normalize(p)));
+  api.startFileDrag = async (paths) => startFileDrag(projectDir, paths);
 
   const cleanup = async () => {
     app.removeListener('before-quit', beforeQuit);

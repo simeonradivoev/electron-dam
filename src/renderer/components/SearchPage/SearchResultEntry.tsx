@@ -19,6 +19,7 @@ import {
   useCallback,
   memo,
 } from 'react';
+import startFileDrag from 'renderer/scripts/file-drag';
 import { highlighter } from 'renderer/scripts/utils';
 import { FileType } from 'shared/constants';
 
@@ -121,6 +122,8 @@ const SearchResultEntry = memo(
         onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
         onContextMenu={handleContextMenu}
+        draggable={!!node.nodeData && !node.nodeData.isVirtual}
+        onDragStart={(e) => node.nodeData && startFileDrag(e, [node.nodeData.path])}
         className={cn('search-result-entry', Classes.INTENT_PRIMARY, Classes.PANEL_STACK, {
           selected: isSelected,
         })}

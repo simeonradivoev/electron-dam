@@ -328,6 +328,26 @@ export default function DuplicatesPage() {
     [scan.data?.similarSounds, threshold],
   );
 
+  /** Every near-identical sound but the one kept in each group shown */
+  const similarRemovals = similarGroups.flatMap((group) => {
+    const keep = keepers.get(`similar:${group.id}`) ?? group.sounds[0];
+    return group.sounds
+      .filter((sound) => sound !== keep)
+      .map((sound): DuplicateRemoval => ({ kind: 'similar', path: sound, keep }));
+  });
+  const allSimilarSelected =
+    similarRemovals.length > 0 &&
+    similarRemovals.every((r) => selection.has(selectionKey(r.kind, r.path)));
+  const selectAllSimilar = (select: boolean) =>
+    setSelection((current) => {
+      const next = new Map(current);
+      similarRemovals.forEach((r) => {
+        if (select) next.set(selectionKey(r.kind, r.path), r);
+        else next.delete(selectionKey(r.kind, r.path));
+      });
+      return next;
+    });
+
   const sizes = useMemo(() => {
     const result = new Map<string, number>();
     scan.data?.files.forEach((g) => g.copies.forEach((c) => result.set(c.path, c.size)));
@@ -545,6 +565,15 @@ export default function DuplicatesPage() {
                       value={threshold}
                       onChange={setThreshold}
                     />
+                    <Button
+                      icon={allSimilarSelected ? 'square' : 'tick'}
+                      disabled={similarRemovals.length === 0}
+                      onClick={() => selectAllSimilar(!allSimilarSelected)}
+                    >
+                      {allSimilarSelected
+                        ? 'Select None'
+                        : `Select All (${similarRemovals.length.toLocaleString()})`}
+                    </Button>
                   </div>
                   {similarGroups.length ? (
                     <VirtualList

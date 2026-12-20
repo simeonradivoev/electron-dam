@@ -209,6 +209,8 @@ export const channelsSchema = {
     >,
     getIndexedSound: {} as ChannelGetter<IndexedSound | null, [path: string]>,
     getSimilarSounds: {} as ChannelGetter<SimilarSound[], [path: string, limit: number]>,
+    /** Drags files out of the app like the system's file manager does. Call it from `dragstart`. */
+    startFileDrag: {} as ChannelGetter<void, [paths: string[]]>,
     startSoundSearch: {} as ChannelGetter<void>,
     stopSoundSearch: {} as ChannelGetter<void>,
     deleteSoundSearch: {} as ChannelGetter<void>,

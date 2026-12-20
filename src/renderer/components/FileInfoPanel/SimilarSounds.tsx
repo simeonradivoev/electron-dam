@@ -1,14 +1,17 @@
-import { Button, Classes } from '@blueprintjs/core';
+import { Button, Icon } from '@blueprintjs/core';
 import { useQuery } from '@tanstack/react-query';
 import cn from 'classnames';
 import { basename, normalize } from 'pathe';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from 'renderer/contexts/AppContext';
+import startFileDrag from 'renderer/scripts/file-drag';
+import { getIcon } from 'renderer/scripts/file-tree';
 import { QueryKeys } from 'renderer/scripts/utils';
 import { similarSoundsPrefix } from 'shared/constants';
+import { useLocalStorage } from 'usehooks-ts';
 
-const MAX_SHOWN = 5;
+const MAX_SHOWN = 6;
 
 function formatSeconds(seconds: number) {
   const whole = Math.round(seconds);
@@ -17,11 +20,30 @@ function formatSeconds(seconds: number) {
     : `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
+function SoundThumbnail({ path }: { path: string }) {
+  const [valid, setValid] = useState(true);
+  useEffect(() => setValid(true), [path]);
+  return valid ? (
+    <img
+      alt=""
+      draggable={false}
+      src={`thumb://${escape(normalize(path))}`}
+      onError={() => setValid(false)}
+    />
+  ) : (
+    <Icon icon={getIcon(path)} />
+  );
+}
+
 /** The sounds most like this one, if sound search processed it already */
 export default function SimilarSounds({ path }: { path: string }) {
   const { viewInExplorer } = useApp();
   const navigate = useNavigate();
   const [playing, setPlaying] = useState<string>();
+  const audioRef = useRef<HTMLAudioElement>(null);
+  // The same as the player's, so that sounds can be compared
+  const [volume] = useLocalStorage('volume', 0.5);
+  const [muted] = useLocalStorage('muted', false);
   const { data: sounds } = useQuery({
     queryKey: [QueryKeys.indexedSounds, 'similar', path],
     queryFn: () => window.api.getSimilarSounds(path, MAX_SHOWN),
@@ -29,6 +51,25 @@ export default function SimilarSounds({ path }: { path: string }) {
   });
 
   useEffect(() => setPlaying(undefined), [path]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = volume;
+      audioRef.current.muted = muted;
+    }
+  }, [volume, muted]);
+
+  // Started here rather than with autoplay, so that it never starts at full volume
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.volume = volume;
+      audio.muted = muted;
+      audio.play().catch(() => setPlaying(undefined));
+    }
+    // Only when another sound is chosen, the volume is kept in sync above
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
 
   if (!sounds?.length) {
     return null;
@@ -47,36 +88,47 @@ export default function SimilarSounds({ path }: { path: string }) {
         />
       </header>
       <ul>
-        {sounds.map((sound) => (
-          <li key={sound.path}>
-            <Button
-              size="small"
-              variant="minimal"
-              icon={playing === sound.path ? 'stop' : 'play'}
-              aria-label={playing === sound.path ? 'Stop' : 'Play'}
-              onClick={() => setPlaying(playing === sound.path ? undefined : sound.path)}
-            />
-            <Button
-              className="similar-sound-name"
-              size="small"
-              variant="minimal"
-              alignText="start"
-              ellipsizeText
+        {sounds.map((sound) => {
+          const isPlaying = playing === sound.path;
+          const name = basename(normalize(sound.path));
+          return (
+            <li
+              key={sound.path}
+              className={cn('similar-sound', { playing: isPlaying })}
               title={sound.path}
-              text={basename(normalize(sound.path))}
-              onClick={() => viewInExplorer(sound.path)}
-            />
-            <span className={cn(Classes.TEXT_MUTED, Classes.TEXT_SMALL)}>
-              {sound.seconds !== undefined && formatSeconds(sound.seconds)}
-            </span>
-          </li>
-        ))}
+              draggable
+              onDragStart={(e) => startFileDrag(e, [sound.path])}
+            >
+              <button
+                type="button"
+                className="similar-sound-open"
+                onClick={() => viewInExplorer(sound.path)}
+              >
+                <span className="similar-sound-thumbnail">
+                  <SoundThumbnail path={sound.path} />
+                </span>
+                <span className="similar-sound-name">{name}</span>
+              </button>
+              <Button
+                className="similar-sound-play"
+                size="small"
+                intent={isPlaying ? 'primary' : 'none'}
+                icon={isPlaying ? 'stop' : 'play'}
+                aria-label={isPlaying ? `Stop ${name}` : `Play ${name}`}
+                onClick={() => setPlaying(isPlaying ? undefined : sound.path)}
+              />
+              {sound.seconds !== undefined && (
+                <span className="similar-sound-length">{formatSeconds(sound.seconds)}</span>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {playing && (
         // eslint-disable-next-line jsx-a11y/media-has-caption
         <audio
           key={playing}
-          autoPlay
+          ref={audioRef}
           src={`app://${normalize(playing)}`}
           onEnded={() => setPlaying(undefined)}
           onError={() => setPlaying(undefined)}

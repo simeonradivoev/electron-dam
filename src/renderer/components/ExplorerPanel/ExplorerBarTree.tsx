@@ -13,6 +13,7 @@ import React, {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShowContextMenuParams } from 'renderer/@types/preload';
+import startFileDrag from 'renderer/scripts/file-drag';
 import { getIcon } from 'renderer/scripts/file-tree';
 
 /**
@@ -40,6 +41,8 @@ type TreeItemProps = {
   isSearching: boolean;
   virtualItemStart: number;
   onDoubleClick: () => void;
+  /** Drags the files out of the app */
+  onDragStart: React.DragEventHandler<HTMLLIElement>;
   dragLineStyle: any;
 };
 
@@ -59,6 +62,7 @@ const TreeItem = memo(
     virtualItemStart,
     onDoubleClick,
     isFocused,
+    onDragStart,
     dragLineStyle,
   }: TreeItemProps) => {
     const iconElement = useMemo(() => {
@@ -115,6 +119,8 @@ const TreeItem = memo(
           });
         }}
         onDoubleClick={onDoubleClick}
+        draggable
+        onDragStart={onDragStart}
         className={cn('bp6-tree-node', {
           'bp6-tree-node-selected': isFocused,
           'bp6-disabled': isSearching && !searchMatch,
@@ -236,6 +242,14 @@ const Inner = forwardRef<Virtualizer<HTMLDivElement, Element>, Props>(
                   contextMenu={contextMenu}
                   indent={item.getItemMeta().level}
                   onDoubleClick={() => handleNodeDoubleClick(item.getItemData())}
+                  onDragStart={(e) =>
+                    startFileDrag(
+                      e,
+                      item.isSelected()
+                        ? tree.getSelectedItems().map((selected) => selected.getId())
+                        : [item.getId()],
+                    )
+                  }
                   isSearching={isSearching}
                   virtualItemStart={virtualItem.start}
                 />

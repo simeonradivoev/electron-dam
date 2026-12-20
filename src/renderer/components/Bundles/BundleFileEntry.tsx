@@ -2,6 +2,7 @@ import { Icon } from '@blueprintjs/core';
 import { normalize } from 'pathe';
 import { memo, useMemo, useState } from 'react';
 import { useApp } from 'renderer/contexts/AppContext';
+import startFileDrag from 'renderer/scripts/file-drag';
 import { getIcon } from 'renderer/scripts/file-tree';
 
 type Props = {
@@ -23,6 +24,7 @@ const BundleFileEntry = memo(({ node, ref }: Props) => {
     () => (
       <img
         alt=""
+        draggable={false}
         src={`thumb://${escape(normalize(node.path))}`}
         onError={() => setValidPreview(false)}
       />
@@ -31,7 +33,14 @@ const BundleFileEntry = memo(({ node, ref }: Props) => {
   );
 
   return (
-    <div title={node.name} ref={ref} className="asset" onClick={handleNavigation}>
+    <div
+      title={node.name}
+      ref={ref}
+      className="asset"
+      onClick={handleNavigation}
+      draggable
+      onDragStart={(e) => startFileDrag(e, [node.path])}
+    >
       {validPreview ? preview : icon}
 
       <p>{node.name}</p>

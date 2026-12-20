@@ -27,6 +27,7 @@ I created this app because I got to a point where I had a ton of assets accumula
 * Virtual Bundles, which can be linked to a folder you already have
 * Compressed bundle Support
 * Asset exporting
+* Dragging files and folders into other apps, such as Unity, as if from File Explorer
 * Finding and removing duplicate files, packs and sounds
 * Local MCP server so AI agents can find assets
 
@@ -67,7 +68,7 @@ Finds audio by what it sounds like, for example "dull metal impact", even if the
 Start it in **Settings > Sound Search**. It downloads a [CLAP](https://huggingface.co/laion/larger_clap_general) model (about 410 MB) once and then processes every sound on your computer, on the graphics card if possible. This takes a while on big libraries: an estimated 45 minutes for 9,000 sounds on an RTX 3080. Progress, time left and the resources it uses are shown there and in the task list. It can be stopped at any time and continued later, and new sounds are picked up the next time the project opens.
 
 * **Search page:** sounds that match are mixed into the results. **By Sound** only finds sounds, by what they sound like, and puts ones that also have the words in their name first.
-* **Similar sounds:** the details of a sound or song list the ones most like it, with **Show All** for the rest. **Find Similar Sounds** is also in the context menus. It compares what the model hears, such as the kind of sound, instruments and mood, and the length, brightness, noisiness and tone. Sounds processed by an older version are only compared by what the model hears until you click **Measure Sounds** in the settings, which reads all of them once.
+* **Similar sounds:** the details of a sound or song show the ones most like it, with buttons to play them at the player's volume and **Show All** for the rest. **Find Similar Sounds** is also in the context menus. It compares what the model hears, such as the kind of sound, instruments and mood, and the length, brightness, noisiness and tone. Sounds processed by an older version are only compared by what the model hears until you click **Measure Sounds** in the settings, which reads all of them once.
 * **What it hears:** processed sounds are listed in the settings with words for what the model hears. The words are also shown where a sound is played.
 * **Tags:** once it is set up, generating metadata for sounds uses it, without Ollama. Tags come from names and descriptions that fit the sound, and from the [Universal Category System](https://universalcategorysystem.com) and AudioSet. Tags you added are kept.
 
@@ -80,7 +81,7 @@ It is good at kinds of sounds and moods, and weak at exact counts, spoken words,
 * **Duplicate packs:** bundles, zip files and folders whose files are mostly in other packs, such as a pack downloaded twice or a zip file next to its extracted folder.
 * **Near-identical sounds:** sounds that Sound Search finds almost the same, like re-encoded or trimmed copies. Only sounds it has processed are compared.
 
-Each scan writes a report with steps to follow to `.dam-reports` in the project. Nothing is selected for removal but what the scan suggests: for identical files the copy with tags or a description is kept, then the one in the larger pack, and a pack is suggested when another pack has all of its files. Near-identical sounds are never selected for you. You can change all of it before pressing **Remove Selected**.
+Each scan writes a report with steps to follow to `.dam-reports` in the project. Nothing is selected for removal but what the scan suggests: for identical files the copy with tags or a description is kept, then the one in the larger pack, and a pack is suggested when another pack has all of its files. Near-identical sounds are never selected for you, but **Select All** selects all but the kept one of each group shown. You can change all of it before pressing **Remove Selected**.
 
 Removed files and packs go to the Recycle Bin, together with their tags and descriptions. Right before that, each file is compared byte for byte with a copy that stays, and skipped if there is none. A pack is skipped if it also holds files the app doesn't list, like documents, as they would be lost with it. A log of what was moved and where the copies are is written next to the report.
 

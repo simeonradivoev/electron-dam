@@ -187,26 +187,101 @@ textarea.changed {
   flex-shrink: 0;
   padding: 0.5em 0.5em 0;
 
-  header,
-  li {
+  header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 0.5em;
   }
 
-  header {
-    justify-content: space-between;
-  }
-
   ul {
-    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5em, 1fr));
+    gap: 0.5em;
+    margin: 0.25em 0 0;
     padding: 0;
     list-style: none;
   }
 
-  .similar-sound-name {
-    flex: 1;
+  .similar-sound {
+    position: relative;
     min-width: 0;
+    border: 1px solid rgba($color: $pt-dark-popover-border-color, $alpha: $pt-border-shadow-opacity);
+    border-radius: $pt-border-radius;
+    background-color: rgba($color: $pt-icon-color, $alpha: 0.05);
+    cursor: grab;
+
+    &:hover {
+      background-color: rgba($color: $pt-icon-color, $alpha: 0.1);
+    }
+
+    &.playing {
+      border-color: $pt-intent-primary;
+      background-color: rgba($color: $pt-intent-primary, $alpha: 0.15);
+    }
+  }
+
+  .similar-sound-open {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25em;
+    width: 100%;
+    padding: 0.4em;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: inherit;
+  }
+
+  .similar-sound-thumbnail {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+
+    img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+
+    .bp6-icon svg {
+      width: 2.5em;
+      height: 2.5em;
+      color: $pt-icon-color;
+    }
+  }
+
+  .similar-sound-name {
+    width: 100%;
+    overflow: hidden;
+    font-size: $pt-font-size-small;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .similar-sound-play {
+    position: absolute;
+    top: 0.3em;
+    left: 0.3em;
+    border-radius: 50%;
+  }
+
+  .similar-sound-length {
+    position: absolute;
+    top: 0.3em;
+    right: 0.3em;
+    padding: 0 0.3em;
+    border-radius: $pt-border-radius;
+    background-color: rgba(0, 0, 0, 0.55);
+    color: $white;
+    font-size: $pt-font-size-small;
+    pointer-events: none;
   }
 }
 
