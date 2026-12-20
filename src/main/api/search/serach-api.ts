@@ -5,7 +5,7 @@ import '@orama/plugin-qps';
 import log from 'electron-log/main';
 import Store from 'electron-store';
 import Loki from 'lokijs';
-import { FileHasher, FilePath, getProjectDir, walkLimit } from 'main/util';
+import { FilePath, foreachAsync, getProjectDir, walkLimit } from 'main/util';
 import { stringSimilarity } from 'string-similarity-js';
 import {
   BundleMetaFile,
@@ -37,6 +37,9 @@ import {
   hasIndex,
   loadIndex,
   persistIndex,
+  getAllEntries,
+  removeById,
+  IndexSignatures,
 } from './Orama';
 import { findSounds, findSoundsLike, mixSounds, RankedEntry, rankSounds } from './sound-results';
 
@@ -193,25 +196,39 @@ export function InitializeSearchApi(
     });
   }
 
-  /** Identifies what the index is built from. Taken before building, so later changes invalidate it */
-  let cacheHash = new FileHasher();
+  /** What the last walk found, and the state of its metadata */
+  let walkedAssets = new Map<string, { node: FileTreeNode; metadata: string }>();
+  /**
+   * What the index is built from. Taken before building, so that assets changed meanwhile are
+   * updated the next time.
+   */
+  let signatures: IndexSignatures = new Map();
 
-  async function registerFileIndexHashing({
+  function getSignatures() {
+    const current: IndexSignatures = new Map();
+    db.getCollection<VirtualBundle>('bundles')
+      .find()
+      .forEach((b) => current.set(b.id, `${b.meta.revision ?? 0}|${b.meta.updated ?? 0}`));
+    walkedAssets.forEach(({ node, metadata }, id) => {
+      // Assets are also found by the tags and description of their bundle
+      const bundle = node.bundlePath ? walkedAssets.get(node.bundlePath) : undefined;
+      current.set(id, bundle ? `${metadata}|${bundle.node.path}|${bundle.metadata}` : metadata);
+    });
+    return current;
+  }
+
+  async function registerFileSignatures({
     projectDir,
   }: FileIndexerParams): ReturnType<FileIndexingHandler> {
-    const hasher = new FileHasher();
-    cacheHash = hasher;
-    const virtualBundles = db.getCollection<VirtualBundle>('bundles');
-    virtualBundles.find().forEach((b) => {
-      hasher.add(b.id, b.meta.revision ?? 0, b.meta.updated ?? 0);
-    });
+    const assets: typeof walkedAssets = new Map();
+    walkedAssets = assets;
     return async (node) => {
       // Not indexed
       if (node.isArchived) {
         return;
       }
-      // Most assets have no metadata, so it alone doesn't show which were added or removed
-      hasher.add(node.path);
+      const asset = { node, metadata: '' };
+      assets.set(node.path, asset);
       // The walk saw from the folder's listing that there is none
       if (node.hasMetadata === false) {
         return;
@@ -223,32 +240,101 @@ export function InitializeSearchApi(
           ? filePath.join(BundleMetaFile)
           : filePath.with(`${node.path}.${MetaFileExtension}`);
         const metaStats = await walkLimit(() => stat(metaPath.absolute));
-        hasher.add(node.path, metaStats.size, metaStats.mtimeMs);
+        asset.metadata = `${metaStats.size}|${metaStats.mtimeMs}`;
       } catch {
         // empty
       }
     };
   }
 
-  async function registerVectorIndexing({
-    projectDir,
-    abort,
-    progress,
-    force,
-  }: FileIndexerParams): ReturnType<FileIndexingHandler> {
+  async function indexAsset(projectDir: string, node: FileTreeNode) {
+    try {
+      await updateFileEmbeddings(new FilePath(projectDir, node.path));
+      let bundle: BundleInfo | undefined;
+      if (node.bundlePath) {
+        bundle =
+          (await tryGetBundleEntryFromFolderPath(new FilePath(projectDir, node.bundlePath))) ??
+          undefined;
+      }
+      await updateFileFromPath(projectDir, node.path, bundle);
+    } catch (error) {
+      // Tried again the next time
+      signatures.delete(node.path);
+      throw error;
+    }
+  }
+
+  /**
+   * Loads the saved index and updates only what changed since.
+   * @returns false if it has to be built instead
+   */
+  async function updateSavedIndex({ projectDir, abort, progress }: FileIndexerParams) {
+    if (!hasIndex(projectDir)) {
+      log.log('No saved search index, building it');
+      return false;
+    }
+
+    progress(0, 'Loading saved index');
+    const saved = await loadIndex(projectDir, abort);
+    if (abort.aborted) {
+      return true;
+    }
+    const changed = [...signatures.keys()].filter((id) => saved.get(id) !== signatures.get(id));
+    // Compared with the index itself, as it can also hold what was added while it was built
+    const removed = getAllEntries()
+      .map((entry) => entry.id)
+      .filter((id) => !signatures.has(id));
+    log.log(`Search index loaded, ${changed.length} changed and ${removed.length} removed`);
+    if (changed.length === 0 && removed.length === 0) {
+      return true;
+    }
+    // Updating an entry takes longer than adding it to an empty index
+    if (changed.length + removed.length > Math.max(100, signatures.size / 2)) {
+      log.log('Most of the search index is out of date, building it');
+      return false;
+    }
+
+    await foreachAsync(removed, removeById, abort);
+    const virtualBundles = new Map(
+      (await getVirtualBundles(db.getCollection<VirtualBundle>('bundles'))).map((b) => [b.id, b]),
+    );
+    const detail = `Updating ${changed.length.toLocaleString()} changed assets`;
+    await foreachAsync(
+      changed,
+      async (id) => {
+        const asset = walkedAssets.get(id);
+        if (asset) {
+          await indexAsset(projectDir, asset.node);
+        } else {
+          await updateFileFromPath(projectDir, id, virtualBundles.get(id));
+        }
+      },
+      abort,
+      (p) => progress(p, detail),
+    );
+    if (!abort.aborted) {
+      await persistIndex(projectDir, signatures);
+    }
+    return true;
+  }
+
+  async function registerVectorIndexing(
+    params: FileIndexerParams,
+  ): ReturnType<FileIndexingHandler> {
+    const { projectDir, abort, force } = params;
+    signatures = getSignatures();
     if (!force) {
       try {
-        if (hasIndex(projectDir, cacheHash.hash)) {
-          progress(0, 'Loading saved index');
-          await loadIndex(projectDir, cacheHash.hash, abort);
-          log.log('Search index loaded from disk');
+        if (await updateSavedIndex(params)) {
+          walkedAssets = new Map();
           return undefined;
         }
-        log.log(`No saved search index for ${cacheHash.hash}, building it`);
       } catch (error) {
         log.error('Could not load the saved search index, building it', error);
       }
     }
+    // Only needed for the above, and there can be very many
+    walkedAssets = new Map();
 
     if (abort.aborted) {
       return undefined;
@@ -268,22 +354,15 @@ export function InitializeSearchApi(
       if (node.isArchived) {
         return;
       }
-      await updateFileEmbeddings(new FilePath(projectDir, node.path));
-      let bundle: BundleInfo | undefined;
-      if (node.bundlePath) {
-        bundle =
-          (await tryGetBundleEntryFromFolderPath(new FilePath(projectDir, node.bundlePath))) ??
-          undefined;
-      }
-      await updateFileFromPath(projectDir, node.path, bundle);
+      await indexAsset(projectDir, node);
     };
   }
 
   // Index files for searching
-  registry.registerPre(registerFileIndexHashing);
+  registry.registerPre(registerFileSignatures);
   registry.register(registerVectorIndexing);
   const indexedProject = getProjectDir(store) ?? '';
-  registry.registerPost(() => persistIndex(indexedProject, cacheHash.hash));
+  registry.registerPost(() => persistIndex(indexedProject, signatures));
 
   // Orama IPC Handlers
   api.generateEmbeddings = (asset) =>

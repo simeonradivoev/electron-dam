@@ -129,7 +129,7 @@ Data lives beside the user's assets in readable formats, by design:
 
 ### Search and AI
 
-- Files go through `fileIndexRegistry`: `registerPre` handlers run first (hashing), then `register` handlers (embedding and indexing). `registerPost` handlers run when all of it succeeded. The Orama index is gzipped to `.cache/searchIndex-v<indexVersion>-<hash>.json` after it was built, and reused when the hash of asset paths and metadata files matches. The hash is taken before building, so changes made meanwhile invalidate the index. Re-indexing manually ignores the saved one.
+- Files go through `fileIndexRegistry`: `registerPre` handlers run first (hashing), then `register` handlers (embedding and indexing). `registerPost` handlers run when all of it succeeded. The Orama index is gzipped to `.cache/searchIndex-v<indexVersion>.json` after it was built, with a signature for each asset and virtual bundle (size and time of its metadata file, and of its bundle's). Opening a project loads it and updates only entries whose signature differs, as the app itself writes metadata all the time; it's only built again if most changed. Signatures are taken before indexing, so changes made meanwhile are updated the next time. Anything else that entries are built from must be part of them. Re-indexing manually ignores the saved one.
 - Text embeddings use `Xenova/gte-small`, 384 dimensions. Changing the model means updating `vector[384]` in `Orama.ts`. Stored embeddings carry the model name and a description hash, and are regenerated when either differs.
 - The image and audio classifiers are bundled in `assets/models`; `gte-small` is not, and is cached under Electron's `appData`.
 - Ollama is optional; host and model are settings.

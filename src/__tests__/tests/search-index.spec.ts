@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   utimesSync,
@@ -9,6 +10,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
+import { gunzipSync, gzipSync } from 'zlib';
 import { test, expect, _electron as electron, ElectronApplication } from '@playwright/test';
 import { searchIndexTask } from '../../shared/constants';
 import ipcMainApiInvokeHandler from './utils';
@@ -31,6 +33,22 @@ test.describe.serial('Saved search index', () => {
   /** Makes it visible if the index is written again */
   const markSaved = () => utimesSync(indexPath(), oldDate, oldDate);
   const wasSaved = () => statSync(indexPath()).mtimeMs !== oldDate.getTime();
+
+  interface SavedIndex {
+    index: { docs: { docs: Record<string, { id: string; filename: string }> } };
+  }
+
+  const readSaved = (): SavedIndex => JSON.parse(gunzipSync(readFileSync(indexPath())).toString());
+  const getSavedEntry = (saved: SavedIndex, id: string) =>
+    Object.values(saved.index.docs.docs).find((d) => d.id === id);
+
+  /** Changes a saved entry without changing its file, which is undone if the entry is built again */
+  const markEntry = (id: string) => {
+    const saved = readSaved();
+    getSavedEntry(saved, id)!.filename = 'marked';
+    writeFileSync(indexPath(), gzipSync(JSON.stringify(saved)));
+  };
+  const isEntryMarked = (id: string) => getSavedEntry(readSaved(), id)?.filename === 'marked';
 
   const isIndexing = async () =>
     ((await ipcMainApiInvokeHandler(app, 'getTasks')) as TaskMetadata[]).some(
@@ -86,8 +104,9 @@ test.describe.serial('Saved search index', () => {
     expect(await find('crate')).toContain('wooden_crate.png');
   });
 
-  test('Is built again when files without metadata were added or removed', async () => {
+  test('Is updated when files without metadata were added or removed', async () => {
     await app.close();
+    markEntry('grüne_burg.png');
     markSaved();
     writeFileSync(path.join(projectDir, 'iron_barrel.png'), '');
     rmSync(path.join(projectDir, 'wooden_crate.png'));
@@ -95,9 +114,10 @@ test.describe.serial('Saved search index', () => {
     expect(wasSaved()).toBe(true);
     expect(await find('barrel')).toContain('iron_barrel.png');
     expect(await find('crate')).not.toContain('wooden_crate.png');
+    expect(isEntryMarked('grüne_burg.png')).toBe(true);
   });
 
-  test('Is built again when metadata changed', async () => {
+  test('Is updated when metadata changed', async () => {
     await app.close();
     markSaved();
     writeFileSync(
@@ -107,6 +127,41 @@ test.describe.serial('Saved search index', () => {
     await openProject();
     expect(wasSaved()).toBe(true);
     expect(await find('dungeon')).toContain('iron_barrel.png');
+    expect(isEntryMarked('iron_barrel.png')).toBe(false);
+    expect(isEntryMarked('grüne_burg.png')).toBe(true);
+  });
+
+  test('Only updates what was changed while the project was open', async () => {
+    await ipcMainApiInvokeHandler(app, 'addTags', 'iron_barrel.png', ['rusty']);
+    await app.close();
+    markSaved();
+    await openProject();
+    expect(wasSaved()).toBe(true);
+    expect(await find('rusty')).toContain('iron_barrel.png');
+    expect(isEntryMarked('grüne_burg.png')).toBe(true);
+    // Nothing is left to update
+    await app.close();
+    markSaved();
+    await openProject();
+    expect(wasSaved()).toBe(false);
+  });
+
+  test('Updates the assets of a bundle when it changed', async () => {
+    await app.close();
+    const bundleDir = path.join(projectDir, 'pack');
+    const asset = path.join('pack', 'old_lamp.png');
+    mkdirSync(bundleDir);
+    writeFileSync(path.join(projectDir, asset), '');
+    writeFileSync(path.join(bundleDir, 'bundle.json'), JSON.stringify({ tags: ['victorian'] }));
+    await openProject();
+    expect(await find('victorian')).toEqual(expect.arrayContaining(['pack', asset]));
+
+    await app.close();
+    writeFileSync(path.join(bundleDir, 'bundle.json'), JSON.stringify({ tags: ['steampunk'] }));
+    await openProject();
+    expect(await find('steampunk')).toEqual(expect.arrayContaining(['pack', asset]));
+    expect(await find('victorian')).not.toContain(asset);
+    expect(isEntryMarked('grüne_burg.png')).toBe(true);
   });
 
   test('Is built again when damaged', async () => {

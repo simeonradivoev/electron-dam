@@ -53,10 +53,13 @@ export interface IndexSchema {
 let db: ReturnType<typeof create<typeof SearchSchema>>;
 const indexName = 'orama-index';
 /** Bump when the schema or indexed contents change so that cached indexes get rebuilt */
-const indexVersion = 2;
+const indexVersion = 3;
 
-function getIndexPath(projectDir: string, hash: string) {
-  return path.join(projectDir, '.cache', `searchIndex-v${indexVersion}-${hash}.json`);
+/** What each indexed asset and virtual bundle was built from, by id. Tells which have changed */
+export type IndexSignatures = Map<string, string>;
+
+function getIndexPath(projectDir: string) {
+  return path.join(projectDir, '.cache', `searchIndex-v${indexVersion}.json`);
 }
 
 export async function initialize() {
@@ -85,36 +88,39 @@ async function clearOldIndexes(current: string) {
   );
 }
 
-export function hasIndex(projectDir: string, hash: string) {
-  return existsSync(getIndexPath(projectDir, hash));
+export function hasIndex(projectDir: string) {
+  return existsSync(getIndexPath(projectDir));
 }
 
-export async function loadIndex(projectDir: string, hash: string, abort: AbortSignal) {
+/** Returns the signatures it was saved with */
+export async function loadIndex(projectDir: string, abort: AbortSignal): Promise<IndexSignatures> {
   const gunzip = zlib.createGunzip();
   // Decodes characters that are split between chunks
   gunzip.setEncoding('utf-8');
   const chunks: string[] = [];
-  await pipeline(createReadStream(getIndexPath(projectDir, hash)), gunzip, async (source) => {
+  await pipeline(createReadStream(getIndexPath(projectDir)), gunzip, async (source) => {
     // eslint-disable-next-line no-restricted-syntax
     for await (const chunk of source) {
       chunks.push(chunk as string);
     }
   });
   const data = JSON.parse(chunks.join(''));
+  const signatures: IndexSignatures = new Map(data.signatures);
   // The index is shared, and another project could be open by now
   if (!abort.aborted) {
-    load(db, data);
+    load(db, data.index);
   }
+  return signatures;
 }
 
 /** Failing to save isn't an error, the index is built again the next time */
-export async function persistIndex(projectDir: string, hash: string) {
-  const cacheFilePath = getIndexPath(projectDir, hash);
+export async function persistIndex(projectDir: string, signatures: IndexSignatures) {
+  const cacheFilePath = getIndexPath(projectDir);
   // Renamed once complete, as the app could be closed while writing
   const temporaryPath = `${cacheFilePath}.tmp`;
 
   try {
-    const jsonString = JSON.stringify(save(db));
+    const jsonString = JSON.stringify({ signatures: [...signatures], index: save(db) });
     mkdirs(new FilePath(projectDir, '.cache'));
     await pipeline(
       Readable.from([jsonString]),
@@ -139,8 +145,12 @@ async function destroyPreviousIndex(destinationPath: string) {
   log.log('Removed previous Orama index from disk');
 }
 
+export async function removeById(id: string) {
+  await oramaRemove(db, id);
+}
+
 export async function remove(file: FilePath) {
-  await oramaRemove(db, file.path);
+  await removeById(file.path);
 }
 
 export async function index(entry: SearchEntrySchema) {
